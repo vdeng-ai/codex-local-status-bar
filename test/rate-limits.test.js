@@ -143,6 +143,37 @@ test('marks a quota window stale after its reset timestamp passes', () => {
   assert.equal(isLimitExpired(snapshot.fiveHour, 1788865260000), true);
 });
 
+test('keeps quotas with unknown reset metadata visible', () => {
+  for (const reset of [null, undefined, '', ' ', false, NaN]) {
+    assert.equal(isLimitExpired({resetsAtMs: reset}, 1000), false);
+  }
+  assert.equal(isLimitExpired({resetsAtMs: 0}, 1000), true);
+
+  const snapshot = extractRateLimitSnapshot(event({
+    primary: {used_percent: 25, window_minutes: 300},
+  }));
+  assert.equal(snapshot.fiveHour.resetsAtMs, null);
+  assert.equal(snapshot.fiveHour.remainingPercent, 75);
+  assert.equal(isLimitExpired(snapshot.fiveHour), false);
+
+  const [pool] = parseResponseHeaderPools(
+    '"x-codex-primary-used-percent": "25", "x-codex-primary-window-minutes": "300"',
+  );
+  assert.equal(pool.primary.resetsAtMs, null);
+  assert.equal(pool.observedAtMs, null);
+  assert.equal(isLimitExpired(pool.primary), false);
+});
+
+test('does not turn empty numeric metadata into zero usage', () => {
+  for (const used of ['', ' ', false, null]) {
+    const snapshot = extractRateLimitSnapshot(event({
+      primary: {used_percent: used, window_minutes: 300},
+    }));
+    assert.equal(snapshot, null);
+  }
+});
+
+
 test('ignores malformed JSONL tails and unrelated events', () => {
   const text = [
     JSON.stringify({type: 'event_msg', payload: {type: 'other'}}),
