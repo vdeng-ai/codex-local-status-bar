@@ -5,6 +5,7 @@ import {
   classifyWindow,
   extractRateLimitSnapshot,
   isLimitExpired,
+  mergeQuotaPools,
   parseRateLimitText,
   parseResponseHeaderPools,
 } from '../lib/rate-limits.js';
@@ -173,6 +174,28 @@ test('does not turn empty numeric metadata into zero usage', () => {
   }
 });
 
+test('merges sources independently for each window without losing log metadata', () => {
+  const window = (kind, at, remaining) => ({kind, observedAtMs: at, remainingPercent: remaining});
+  const log = {
+    id: 'codex', planType: 'plus', activeLimit: 'premium', observedAtMs: 200,
+    windows: [
+      {...window('fiveHour', 200, 70), slot: 'primary'},
+      {...window('weekly', 200, 80), slot: 'secondary'},
+    ],
+  };
+  const partial = {id: 'codex', planType: null, windows: [window('fiveHour', 300, 60)]};
+  const merged = mergeQuotaPools(log, partial);
+  assert.equal(merged.primary.remainingPercent, 60);
+  assert.equal(merged.secondary.remainingPercent, 80);
+  assert.equal(merged.observedAtMs, 300);
+  assert.equal(merged.planType, 'plus');
+  assert.equal(merged.activeLimit, 'premium');
+
+  const mixed = {...partial, windows: [...partial.windows, window('weekly', 100, 90)]};
+  assert.equal(mergeQuotaPools(log, mixed).secondary.remainingPercent, 80);
+  assert.equal(mergeQuotaPools(log, {id: 'codex', windows: [window('fiveHour', 200, 99)]}).primary.remainingPercent, 70);
+  assert.throws(() => mergeQuotaPools(log, {id: 'reserve', windows: []}), /independent/);
+});
 
 test('ignores malformed JSONL tails and unrelated events', () => {
   const text = [
