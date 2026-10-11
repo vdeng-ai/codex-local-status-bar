@@ -146,6 +146,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
   disable() {
     this._stopTimer();
     this._cancellable?.cancel();
+    this._reader?.destroy();
 
     if (this._settings) {
       for (const signalId of this._settingsSignalIds ?? [])
