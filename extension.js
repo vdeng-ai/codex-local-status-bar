@@ -131,6 +131,8 @@ export default class CodexLocalStatusBarExtension extends Extension {
     this._refreshInFlight = false;
     this._refreshQueued = false;
     this._settingsSignalIds = [];
+    this._lastUsage = null;
+    this._lastReadError = null;
 
     this._settingsSignalIds.push(
       this._settings.connect('changed::panel-position', () => this._rebuildIndicator()),
@@ -161,6 +163,8 @@ export default class CodexLocalStatusBarExtension extends Extension {
     this._cancellable = null;
     this._refreshInFlight = false;
     this._refreshQueued = false;
+    this._lastUsage = null;
+    this._lastReadError = null;
   }
 
   _buildIndicator() {
@@ -220,7 +224,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
       this._panelBox()
     );
 
-    this._renderPools(null);
+    this._renderPools(this._lastUsage);
   }
 
   _destroyIndicator() {
@@ -419,14 +423,36 @@ export default class CodexLocalStatusBarExtension extends Extension {
           cancellable.is_cancelled() || !this._indicator)
         return;
 
+      const diagnostics = [
+        usage.logError ? `response log: ${usage.logError.message}` : null,
+        usage.sessionError ? `session JSONL: ${usage.sessionError.message}` : null,
+      ].filter(Boolean).join('; ');
+      if (diagnostics && diagnostics !== this._lastReadError)
+        console.warn(`Codex Local Status Bar local source read failed: ${diagnostics}`);
+      this._lastReadError = diagnostics || null;
+
+      if (usage.readState === 'error') {
+        this._renderPools(this._lastUsage);
+        this._freshnessItem.label.text = this._lastUsage
+          ? formatFreshness(this._lastUsage.observedAtMs, 'Read failed · previous snapshot')
+          : 'Local quota read failed; see GNOME Shell logs';
+        this._sourceItem.label.text = 'Source: local quota sources could not be read';
+        return;
+      }
+
+      this._lastUsage = usage;
       this._renderPools(usage);
       this._freshnessItem.label.text = formatFreshness(usage.observedAtMs);
 
       if (usage.sourceKind === 'local-response-log') {
         this._sourceItem.label.text = `Source: Codex local response log · session fallback · ${this._refreshSeconds()}s`;
-      } else {
+      } else if (usage.sourceKind === 'session-jsonl') {
         this._sourceItem.label.text = `Source: Codex session JSONL · ${usage.scannedFiles} file(s) · ${this._refreshSeconds()}s`;
+      } else {
+        this._sourceItem.label.text = `Source: no local quota snapshot · ${this._refreshSeconds()}s`;
       }
+      if (usage.readState === 'degraded')
+        this._sourceItem.label.text += ' · one local source failed';
     } catch (error) {
       if (cancellable.is_cancelled() || reader !== this._reader)
         return;
@@ -435,7 +461,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
       if (!this._indicator)
         return;
 
-      this._renderPools(null);
+      this._renderPools(this._lastUsage);
       this._freshnessItem.label.text = 'Local quota read failed; see GNOME Shell logs';
     } finally {
       if (reader !== this._reader)

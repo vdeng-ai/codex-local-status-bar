@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp, mkdir, rm, readFile, writeFile, utimes} from 'node:fs/promises';
+import {mkdtemp, mkdir, rm, readFile, writeFile, utimes, chmod} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
@@ -185,4 +185,87 @@ test('recovers earlier valid rows and independent pools when newer quota metadat
   assert.equal(usage.fiveHour.remainingPercent, 75);
   assert.equal(usage.weekly.remainingPercent, 83);
   assert.equal(usage.pools.find(pool => pool.id === 'base_model_inference').primary.remainingPercent, 100);
+});
+
+test('reports SQLite failures and distinguishes empty data from failed or degraded reads', async t => {
+  const home = await fixture(t);
+  let usage = await read(home);
+  assert.equal(usage.readState, 'empty');
+  assert.equal(usage.logError, null);
+  assert.equal(usage.sourceKind, 'unavailable');
+
+  await run('sqlite3', [join(home, 'logs_2.sqlite'), 'CREATE TABLE unrelated (id INTEGER);']);
+  usage = await read(home);
+  assert.equal(usage.readState, 'error');
+  assert.match(usage.logError, /sqlite3 query failed.*no such table: logs/);
+  await writeFile(join(home, 'sessions', 'fallback.jsonl'), event('2026-10-10T10:00:00Z'));
+  usage = await read(home);
+  assert.equal(usage.readState, 'degraded');
+  assert.equal(usage.fiveHour.remainingPercent, 75);
+  assert.match(usage.logError, /no such table: logs/);
+  assert.equal(usage.sourceKind, 'session-jsonl');
+});
+
+test('surfaces session permission errors rather than reporting an empty scan', async t => {
+  const home = await fixture(t);
+  const directory = join(home, 'sessions');
+  await chmod(directory, 0);
+  try {
+    const usage = await read(home);
+    assert.equal(usage.readState, 'error');
+    assert.match(usage.sessionError, /Permission denied/i);
+  } finally {
+    await chmod(directory, 0o700);
+  }
+});
+
+test('cancellation terminates an in-flight SQLite subprocess', async t => {
+  const home = await fixture(t);
+  await database(home, []);
+  const fake = join(home, 'slow-sqlite');
+  await writeFile(fake, '#!/bin/sh\nexec sleep 30\n', {mode: 0o700});
+  const usage = await read(home, `
+    const Gio = imports.gi.Gio;
+    reader._logReader._sqlite3 = ${JSON.stringify(fake)};
+    const cancellable = new Gio.Cancellable();
+    GLib.timeout_add(0, 100, () => {cancellable.cancel(); return GLib.SOURCE_REMOVE;});
+    const start = GLib.get_monotonic_time();
+    try { await reader.readLatest(cancellable); }
+    catch (error) {probe.cancelled = error.message === 'Cancelled';}
+    probe.elapsedMs = (GLib.get_monotonic_time() - start) / 1000;
+    reader._logReader._sqlite3 = null;
+  `);
+  assert.equal(usage.probe.cancelled, true);
+  assert.ok(usage.probe.elapsedMs < 3000);
+});
+
+test('bounds a stalled SQLite query and reports its timeout', async t => {
+  const home = await fixture(t);
+  await database(home, []);
+  const fake = join(home, 'stalled-sqlite');
+  await writeFile(fake, '#!/bin/sh\nexec sleep 30\n', {mode: 0o700});
+  const uri = new URL('../lib/log-reader.js', import.meta.url).href;
+  const usage = await read(home, `
+    const {LogUsageReader} = await import(${JSON.stringify(uri)});
+    reader._logReader = new LogUsageReader({queryTimeoutSeconds: 1});
+    reader._logReader._sqlite3 = ${JSON.stringify(fake)};
+    const stalled = await reader.readLatest();
+    probe.error = stalled.logError?.message;
+    probe.state = stalled.readState;
+    reader._logReader._sqlite3 = null;
+  `);
+  assert.equal(usage.probe.state, 'error');
+  assert.match(usage.probe.error, /query timed out after 1s/);
+});
+
+test('a newer partial session preserves the log weekly window in the complete reader', async t => {
+  const home = await fixture(t);
+  await database(home, [[1791626400, headers()]]);
+  const partial = JSON.parse(event('2026-10-10T11:00:00Z', 25));
+  partial.payload.rate_limits.secondary = null;
+  await writeFile(join(home, 'sessions', 'partial.jsonl'), JSON.stringify(partial));
+  const usage = await read(home);
+  assert.equal(usage.readState, 'ok');
+  assert.equal(usage.fiveHour.remainingPercent, 75);
+  assert.equal(usage.weekly.remainingPercent, 83);
 });
