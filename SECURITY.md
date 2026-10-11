@@ -74,9 +74,11 @@ On each refresh it:
 3. asynchronously scans session JSONL as a fallback/secondary source;
 4. merges sources by timestamp while keeping quota pools independent.
 
-A new refresh is queued instead of overlapping a refresh already in flight. JSONL parsing also stops as soon as the required normal Codex windows are found, avoiding unnecessary reads of large historical transcripts.
+A new refresh is queued instead of overlapping a refresh already in flight. Up to 20 recent JSONL candidates are compared by quota-event timestamp. Files are read asynchronously in 64 KiB chunks with main-loop yields; subsequent refreshes parse only appended bytes. Partial UTF-8 sequences and JSONL tails are retained until complete, while lines exceeding 1 MiB of buffered characters are skipped to keep memory bounded. Directory change notifications invalidate cached metadata; if watches are unavailable, enumeration falls back to polling. Watches and parser caches are released on disable.
 
 If `sqlite3` is absent or the response-log query cannot produce quota data, session JSONL remains available automatically.
+
+SQLite subprocess exit status is checked, queries time out after 15 seconds, and cancellation terminates the subprocess. Read errors are reported separately from empty data. A working alternate source remains usable; if no source can provide data after a failure, the UI retains its previous snapshot and labels it as a failed refresh.
 
 ## Freshness limitation
 

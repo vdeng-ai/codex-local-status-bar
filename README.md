@@ -27,7 +27,10 @@ It keeps independent allowance pools separate. The normal Codex pool and GPT/Lun
 - Does **not** read `~/.codex/auth.json`
 - Does **not** handle access tokens, refresh tokens, cookies, or API keys
 - Does **not** call OpenAI, ChatGPT, or any third-party endpoint
-- Async Gio file scanning to keep GNOME Shell responsive
+- Chunked async Gio reads and incremental parsing to keep GNOME Shell responsive
+- Directory change notifications avoid rescanning unchanged history
+- Merges each quota window by event timestamp; unknown reset times remain visible
+- Popup distinguishes unavailable snapshots, source failures, and successful fallback reads
 - Configurable **Left / Right** panel position
 - Configurable **12–32 px** quota font size with a numeric stepper
 - Configurable **15 / 30 / 60 / 120 second** local refresh interval

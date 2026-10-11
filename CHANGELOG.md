@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented here.
 
+## v0.3.1 — 2026-10-11
+
+### Fixed
+
+- keep valid quota percentages visible when reset metadata is unknown
+- merge response-log and session data independently for each quota window
+- compare quota event timestamps across recent transcripts instead of stopping at the first complete snapshot
+- extract only recognized quota fields inside SQLite, independent of header order and unrelated delimiter headers
+- recover earlier valid windows and independent pools from up to 64 recent response-log rows
+- report SQLite exit failures and session permission errors distinctly from missing quota data
+- bound SQLite queries to 15 seconds and terminate them on extension cancellation
+- retain the previous snapshot on read failure and show a diagnostic state in the popup
+
+### Performance
+
+- read session JSONL in 64 KiB chunks with main-loop yields and bounded line buffers
+- parse only appended bytes on subsequent refreshes, including partial lines and split UTF-8 characters
+- cache directory metadata with local change notifications and cancel watchers on disable
+
+### Validation and packaging
+
+- add GJS/SQLite regression fixtures for timestamp selection, partial-window merges, streaming, source failures, timeouts, and cancellation
+- preserve GNOME smoke-test diagnostics on failure and isolate its quota fixture
+- include compiled GSettings schemas in GitHub Release packages
+- expose the release version in extension metadata
+
 ## v0.3.0 — 2026-09-09
 
 ### Added

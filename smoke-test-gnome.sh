@@ -7,13 +7,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TMP="$(mktemp -d)"
 DEST="$TMP/data/gnome-shell/extensions/$UUID"
 LOG="$TMP/gnome-shell.log"
+STATUS=1
 
 cleanup() {
-  rm -rf "$TMP"
+  if [[ $STATUS -eq 0 ]]; then
+    rm -rf "$TMP"
+  else
+    echo "Retained smoke-test diagnostics: $TMP" >&2
+  fi
 }
 trap cleanup EXIT
 
-for cmd in gnome-shell gnome-extensions glib-compile-schemas; do
+for cmd in gnome-shell gnome-extensions glib-compile-schemas timeout; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "$cmd not found" >&2
     exit 1
@@ -31,6 +36,11 @@ export XDG_DATA_HOME="$TMP/data"
 export XDG_CONFIG_HOME="$TMP/config"
 export GSETTINGS_BACKEND=keyfile
 export GSETTINGS_SCHEMA_DIR="$DEST/schemas"
+export CODEX_HOME="$TMP/codex"
+mkdir -p "$CODEX_HOME/sessions"
+cat >"$CODEX_HOME/sessions/fixture.jsonl" <<'EOF'
+{"timestamp":"2026-10-11T00:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":25,"window_minutes":300},"secondary":{"used_percent":40,"window_minutes":10080}}}}
+EOF
 
 set +e
 dbus-run-session bash -lc '
@@ -42,14 +52,19 @@ dbus-run-session bash -lc '
   gsettings set org.gnome.shell disable-user-extensions false
   gsettings set org.gnome.shell enabled-extensions "['\''$UUID'\'']"
 
-  gnome-shell --nested --wayland >"$LOG" 2>&1 &
+  if [[ "${GNOME_SMOKE_HEADLESS:-0}" == 1 ]]; then
+    gnome-shell --headless --wayland --virtual-monitor 1280x720 >"$LOG" 2>&1 &
+  else
+    gnome-shell --nested --wayland >"$LOG" 2>&1 &
+  fi
   SHELL_PID=$!
+  trap '\''kill -TERM "$SHELL_PID" 2>/dev/null || true'\'' EXIT
 
   STATE=""
   INFO=""
   for _ in $(seq 1 15); do
     sleep 1
-    INFO="$(gnome-extensions info "$UUID" 2>/dev/null || true)"
+    INFO="$(timeout 3s gnome-extensions info "$UUID" 2>/dev/null || true)"
     if printf "%s\n" "$INFO" | grep -q "State: ACTIVE"; then
       STATE="ACTIVE"
       break
@@ -65,6 +80,7 @@ dbus-run-session bash -lc '
   if [ "$STATE" != "ACTIVE" ]; then
     echo "--- RELEVANT GNOME SHELL LOGS ---"
     grep -Ei -C 3 "codex-local|gtype|typeerror|referenceerror|extension.*error|js error" "$LOG" | tail -120 || true
+    tail -80 "$LOG"
     kill -TERM "$SHELL_PID" 2>/dev/null || true
     wait "$SHELL_PID" 2>/dev/null || true
     exit 1
@@ -80,7 +96,7 @@ dbus-run-session bash -lc '
   gsettings set "$SCHEMA_ID" font-size "'\''thirty-two'\''"
   sleep 1
 
-  INFO_AFTER="$(gnome-extensions info "$UUID" 2>/dev/null || true)"
+  INFO_AFTER="$(timeout 3s gnome-extensions info "$UUID" 2>/dev/null || true)"
   printf "%s\n" "$INFO_AFTER"
   printf "panel-position=%s\n" "$(gsettings get "$SCHEMA_ID" panel-position)"
   printf "refresh-interval=%s\n" "$(gsettings get "$SCHEMA_ID" refresh-interval)"

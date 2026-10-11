@@ -17,7 +17,10 @@
 - 不读取 `~/.codex/auth.json`
 - 不处理 access token / refresh token / cookie / API key
 - 不请求 OpenAI、ChatGPT 或第三方接口
-- 使用异步 Gio 文件 I/O，避免阻塞 GNOME Shell
+- 使用异步 Gio 分块读取和增量解析，避免大文件阻塞 GNOME Shell
+- 使用目录变化通知缓存文件信息，未变化时不重复扫描历史目录
+- 按各窗口的配额事件时间合并数据；未知重置时间不隐藏有效配额
+- 弹出菜单区分暂无数据、读取失败和成功回退
 - 顶栏位置可选 **Left / Right**
 - 字号可选 **12–32 px**，使用数字步进控件
 - 本地刷新间隔可选 **15 / 30 / 60 / 120 秒**
