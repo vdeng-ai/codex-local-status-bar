@@ -135,6 +135,16 @@ test('parses independent Codex and GPT Reserve pools from local response headers
   assert.equal(reserve.primary.kind, 'weekly');
 });
 
+test('supports secondary-only pools and JSON header values', () => {
+  const [pool] = parseResponseHeaderPools(JSON.stringify({
+    'x-codex-secondary-used-percent': 20,
+    'x-codex-secondary-window-minutes': 10080,
+  }));
+  assert.equal(pool.primary, null);
+  assert.equal(pool.secondary.remainingPercent, 80);
+  assert.equal(pool.secondary.kind, 'weekly');
+});
+
 test('marks a quota window stale after its reset timestamp passes', () => {
   const snapshot = extractRateLimitSnapshot(event({
     primary: {used_percent: 100, window_minutes: 300, resets_at: 1788865260},

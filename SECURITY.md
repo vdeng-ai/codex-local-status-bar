@@ -28,9 +28,9 @@ The response-log path is queried with the local `sqlite3` executable using `-rea
 
 A Codex HTTP log row may contain many unrelated response headers. The extension deliberately does **not** return the entire log row to GJS.
 
-The fixed SQLite query slices only the quota-header region beginning at `x-codex-active-limit` and ending before `x-models-etag`. This keeps unrelated headers such as `set-cookie` out of the extension process.
+The fixed SQLite query locates complete JSON header objects and selects only recognized quota fields inside SQLite. Header order and unrelated delimiter headers are not required. Unrelated fields such as `set-cookie` remain inside SQLite and are never returned to the extension process. The query considers up to 64 recent quota-bearing rows so malformed or partial newer rows do not erase earlier valid windows or independent pools.
 
-From that quota-only slice, the parser recognizes fields such as:
+From that quota-only JSON object, the parser recognizes fields such as:
 
 - `x-*-primary-used-percent` / `x-*-secondary-used-percent`;
 - `x-*-primary-window-minutes` / `x-*-secondary-window-minutes`;

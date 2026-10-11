@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
-import {mkdtemp, mkdir, rm, writeFile, utimes} from 'node:fs/promises';
+import {mkdtemp, mkdir, rm, readFile, writeFile, utimes} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
@@ -46,6 +46,29 @@ async function read(home, code = '') {
     loop.run();
   `], {env: {...process.env, CODEX_HOME: home, READER_URI: readerUri}, timeout: 30000});
   return JSON.parse(stdout.trim().split('\n').at(-1));
+}
+
+async function database(home, rows) {
+  const path = join(home, 'logs_2.sqlite');
+  const statements = ['CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, feedback_log_body TEXT);'];
+  rows.forEach(([ts, headers], index) => {
+    const body = typeof headers === 'string' ? headers : `trace headers=${JSON.stringify(headers)} status=200`;
+    statements.push(`INSERT INTO logs VALUES (${index + 1}, ${ts}, 0, '${body.replaceAll("'", "''")}');`);
+  });
+  await run('sqlite3', [path, statements.join('\n')]);
+  return path;
+}
+
+function headers(used = '12') {
+  return {
+    'x-codex-primary-used-percent': used,
+    'x-codex-primary-window-minutes': '300',
+    'x-codex-secondary-used-percent': '17',
+    'x-codex-secondary-window-minutes': '10080',
+    'x-base-model-inference-primary-used-percent': '0',
+    'x-base-model-inference-primary-window-minutes': '10080',
+    'x-base-model-inference-limit-name': 'gpt-reserve',
+  };
 }
 
 test('selects quota event timestamps rather than transcript mtimes', async t => {
@@ -129,4 +152,37 @@ test('bounds large transcript lines and resets cache when a file is replaced', a
   assert.equal(usage.probe.firstRemaining, 75);
   assert.ok(usage.probe.ticks >= 5, 'main-loop timer must run during a large read');
   assert.equal(usage.fiveHour.remainingPercent, 40);
+});
+
+test('extracts unordered quota fields without delimiters and excludes unrelated headers', async t => {
+  const home = await fixture(t);
+  const path = await database(home, [[1791630000, {
+    'set-cookie': 'PRIVATE_SENTINEL=}"value', ...headers(),
+    'x-models-etag': 'unrelated', 'x-codex-active-limit': 'premium',
+  }]]);
+  const usage = await read(home);
+  assert.equal(usage.logError, null);
+  assert.equal(usage.fiveHour.remainingPercent, 88);
+  assert.equal(usage.weekly.remainingPercent, 83);
+  assert.equal(usage.pools.find(pool => pool.id === 'base_model_inference').name, 'GPT Reserve');
+
+  // Check the actual SQLite output, before the GJS parser can discard fields.
+  const source = await readFile(new URL('../lib/log-reader.js', import.meta.url), 'utf8');
+  const query = source.match(/const RATE_LIMIT_QUERY = `([\s\S]*?)`\.trim/)[1];
+  const {stdout} = await run('sqlite3', ['-readonly', '-json', path, query]);
+  assert.doesNotMatch(stdout, /PRIVATE_SENTINEL|set-cookie|x-models-etag/);
+});
+
+test('recovers earlier valid rows and independent pools when newer quota metadata is incomplete', async t => {
+  const home = await fixture(t);
+  await database(home, [
+    [1791626400, headers()],
+    [1791630000, {'x-codex-primary-used-percent': '25', 'x-codex-primary-window-minutes': '300'}],
+    [1791633600, 'headers={"x-codex-primary-used-percent": "broken"'],
+  ]);
+  const usage = await read(home);
+  assert.equal(usage.logError, null);
+  assert.equal(usage.fiveHour.remainingPercent, 75);
+  assert.equal(usage.weekly.remainingPercent, 83);
+  assert.equal(usage.pools.find(pool => pool.id === 'base_model_inference').primary.remainingPercent, 100);
 });
