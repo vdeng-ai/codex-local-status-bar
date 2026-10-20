@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here.
 
+## v0.3.2 — 2026-10-20
+
+### Fixed
+
+- bound each local quota source read to 30 seconds so a missing asynchronous callback cannot leave the panel at `--` indefinitely; keep successful source data and allow subsequent refreshes to retry
+- release pending refreshes on cancellation even when a source never returns
+- avoid indefinite session-reader waits when GNOME Shell redraws keep the main loop busy; yield with a short default-priority timer instead of a low-priority idle callback
+- add a regression fixture that keeps redraw work continuously ready and verifies the quota refresh still completes
+- require the GNOME smoke test to verify rendered quota percentages as well as the ACTIVE state
+
 ## v0.3.1 — 2026-10-11
 
 ### Fixed

@@ -87,6 +87,37 @@ test('selects quota event timestamps rather than transcript mtimes', async t => 
   assert.equal(usage.scannedFiles, 2);
 });
 
+test('finishes a refresh while Shell redraw work keeps the main loop busy', async t => {
+  const home = await fixture(t);
+  await writeFile(join(home, 'sessions', 'busy-shell.jsonl'), event('2026-10-12T02:00:00Z'));
+  const usage = await read(home, `
+    const Gio = imports.gi.Gio;
+    const cancellable = new Gio.Cancellable();
+    // Shell redraws run ahead of DEFAULT_IDLE. A continuously ready redraw
+    // source must not prevent the reader from starting or completing.
+    let redraw = GLib.idle_add(GLib.PRIORITY_HIGH_IDLE, () => GLib.SOURCE_CONTINUE);
+    const deadline = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+      cancellable.cancel();
+      GLib.Source.remove(redraw);
+      redraw = 0;
+      return GLib.SOURCE_REMOVE;
+    });
+    try {
+      const refreshed = await reader.readLatest(cancellable);
+      probe.remaining = refreshed.fiveHour?.remainingPercent;
+    } catch (error) {
+      probe.error = error.message;
+    } finally {
+      if (redraw)
+        GLib.Source.remove(redraw);
+      if (!cancellable.is_cancelled())
+        GLib.Source.remove(deadline);
+    }
+  `);
+  assert.equal(usage.probe.error, undefined);
+  assert.equal(usage.probe.remaining, 75);
+});
+
 test('reads only appended bytes, retains partial UTF-8 tails, and indexes new directories', async t => {
   const home = await fixture(t);
   const path = join(home, 'sessions', 'append.jsonl');
@@ -204,6 +235,65 @@ test('reports SQLite failures and distinguishes empty data from failed or degrad
   assert.equal(usage.fiveHour.remainingPercent, 75);
   assert.match(usage.logError, /no such table: logs/);
   assert.equal(usage.sourceKind, 'session-jsonl');
+});
+
+test('a stalled session read times out, preserves log quotas, and can refresh again', async t => {
+  const home = await fixture(t);
+  await database(home, [[1791630000, headers()]]);
+  const usage = await read(home, `
+    reader._sourceTimeoutSeconds = 1;
+    const original = reader._sessionReader.readLatest;
+    let sourceCancellable;
+    reader._sessionReader.readLatest = cancellable => {
+      sourceCancellable = cancellable;
+      return new Promise(() => {});
+    };
+    const start = GLib.get_monotonic_time();
+    const stalled = await reader.readLatest();
+    probe.elapsedMs = (GLib.get_monotonic_time() - start) / 1000;
+    probe.error = stalled.sessionError?.message;
+    probe.state = stalled.readState;
+    probe.remaining = stalled.fiveHour?.remainingPercent;
+    probe.cancelled = sourceCancellable.is_cancelled();
+    reader._sessionReader.readLatest = original;
+  `);
+  assert.match(usage.probe.error, /Session JSONL read timed out after 1s/);
+  assert.equal(usage.probe.state, 'degraded');
+  assert.equal(usage.probe.remaining, 88);
+  assert.equal(usage.probe.cancelled, true);
+  assert.ok(usage.probe.elapsedMs < 3000);
+  assert.equal(usage.readState, 'ok');
+  assert.equal(usage.fiveHour.remainingPercent, 88);
+});
+
+test('cancellation releases a refresh even if both source callbacks never arrive', async t => {
+  const home = await fixture(t);
+  const usage = await read(home, `
+    const Gio = imports.gi.Gio;
+    const originals = [reader._logReader.readLatest, reader._sessionReader.readLatest];
+    const sources = [];
+    for (const source of [reader._logReader, reader._sessionReader]) {
+      source.readLatest = cancellable => {
+        sources.push(cancellable);
+        return new Promise(() => {});
+      };
+    }
+    const parent = new Gio.Cancellable();
+    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
+      parent.cancel();
+      return GLib.SOURCE_REMOVE;
+    });
+    const start = GLib.get_monotonic_time();
+    try { await reader.readLatest(parent); }
+    catch (error) { probe.error = error.message; }
+    probe.elapsedMs = (GLib.get_monotonic_time() - start) / 1000;
+    probe.cancelled = sources.length === 2 && sources.every(source => source.is_cancelled());
+    [reader._logReader.readLatest, reader._sessionReader.readLatest] = originals;
+  `);
+  assert.equal(usage.probe.error, 'Cancelled');
+  assert.equal(usage.probe.cancelled, true);
+  assert.ok(usage.probe.elapsedMs < 1000);
+  assert.equal(usage.readState, 'empty');
 });
 
 test('surfaces session permission errors rather than reporting an empty scan', async t => {

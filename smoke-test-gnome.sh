@@ -27,6 +27,9 @@ done
 
 mkdir -p "$DEST/lib" "$DEST/icons" "$DEST/schemas" "$TMP/config/glib-2.0/settings"
 cp "$ROOT/metadata.json" "$ROOT/extension.js" "$ROOT/prefs.js" "$ROOT/stylesheet.css" "$DEST/"
+# Inspect the rendered panel in the isolated copy. ACTIVE alone does not prove
+# that the first asynchronous quota refresh has completed.
+sed -i '/this\._renderPools(usage);/a\      console.log(`Codex smoke panel: ${this._usageBox.get_children().map(child => child.text).join(" ")}`);' "$DEST/extension.js"
 cp "$ROOT/lib/rate-limits.js" "$ROOT/lib/session-reader.js" "$ROOT/lib/log-reader.js" "$ROOT/lib/usage-reader.js" "$DEST/lib/"
 cp "$ROOT/icons/codex.svg" "$DEST/icons/"
 cp "$ROOT/schemas/org.gnome.shell.extensions.codex-local-status-bar.gschema.xml" "$DEST/schemas/"
@@ -65,7 +68,8 @@ dbus-run-session bash -lc '
   for _ in $(seq 1 15); do
     sleep 1
     INFO="$(timeout 3s gnome-extensions info "$UUID" 2>/dev/null || true)"
-    if printf "%s\n" "$INFO" | grep -q "State: ACTIVE"; then
+    if printf "%s\n" "$INFO" | grep -q "State: ACTIVE" &&
+        grep -Fq "Codex smoke panel: 5h 75% / 7d 60%" "$LOG"; then
       STATE="ACTIVE"
       break
     fi
@@ -123,7 +127,7 @@ dbus-run-session bash -lc '
   kill -TERM "$SHELL_PID" 2>/dev/null || true
   wait "$SHELL_PID" 2>/dev/null || true
 
-  echo "GNOME nested smoke test: PASS"
+  echo "GNOME nested smoke test: PASS (ACTIVE and panel 5h 75% / 7d 60%)"
 '
 STATUS=$?
 set -e
