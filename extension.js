@@ -15,12 +15,15 @@ const DEFAULT_REFRESH_SECONDS = 30;
 const DEFAULT_FONT_SIZE = 14;
 const REFRESH_INTERVALS = new Set([15, 30, 60, 120]);
 const PANEL_BOXES = ['left', 'right'];
-const LEVEL_CLASSES = [
-  'codex-local-good',
-  'codex-local-warning',
-  'codex-local-critical',
-  'codex-local-unknown',
-];
+// Keep actor counts and local-data labels bounded even if a log is malformed.
+const MAX_VISIBLE_POOLS = 8;
+const MAX_VISIBLE_WINDOWS = 2;
+const MAX_LABEL_CHARS = 64;
+
+function setLabelText(label, text) {
+  if (label.text !== text)
+    label.text = text;
+}
 
 function percentText(limit) {
   return limit ? `${Math.round(limit.remainingPercent)}%` : '--';
@@ -34,12 +37,6 @@ function levelClass(limit) {
   if (limit.remainingPercent >= 30)
     return 'codex-local-warning';
   return 'codex-local-critical';
-}
-
-function applyLevelClass(actor, limit) {
-  for (const cssClass of LEVEL_CLASSES)
-    actor.remove_style_class_name(cssClass);
-  actor.add_style_class_name(levelClass(limit));
 }
 
 function localDateTime(ms) {
@@ -168,6 +165,8 @@ export default class CodexLocalStatusBarExtension extends Extension {
   }
 
   _buildIndicator() {
+    this._panelLabels = [];
+    this._menuRows = [];
     this._indicator = new PanelMenu.Button(0.0, 'Codex Local Usage');
 
     const box = new St.BoxLayout({
@@ -237,6 +236,8 @@ export default class CodexLocalStatusBarExtension extends Extension {
       Main.panel.statusArea[this.uuid] = null;
 
     this._indicator = null;
+    this._panelLabels = [];
+    this._menuRows = [];
     this._usageBox = null;
     this._poolSection = null;
     this._freshnessItem = null;
@@ -273,95 +274,116 @@ export default class CodexLocalStatusBarExtension extends Extension {
       child.set_style?.(style);
   }
 
-  _makePanelLabel(text, styleClass, limit = null) {
-    const label = new St.Label({
-      text,
-      y_align: Clutter.ActorAlign.CENTER,
-      style_class: styleClass,
-    });
-    label.set_style(`font-size: ${this._fontSize()}px;`);
-    if (limit !== null)
-      applyLevelClass(label, limit);
-    return label;
+  _syncPanelLabels(items) {
+    // Ordinary refreshes change properties only. Never destroy/recreate the
+    // entire actor tree on a timer: these wrappers share Shell's GC heap.
+    for (let i = 0; i < items.length; i++) {
+      const {text, styleClass} = items[i];
+      let label = this._panelLabels[i];
+      if (!label) {
+        label = new St.Label({
+          text,
+          y_align: Clutter.ActorAlign.CENTER,
+          style_class: styleClass,
+        });
+        label.set_style(`font-size: ${this._fontSize()}px;`);
+        this._usageBox.add_child(label);
+        this._panelLabels.push(label);
+      } else {
+        setLabelText(label, text);
+        if (label.style_class !== styleClass)
+          label.set_style_class_name(styleClass);
+      }
+    }
+    while (this._panelLabels.length > items.length)
+      this._panelLabels.pop().destroy();
+  }
+
+  _syncMenuRows(items) {
+    for (let i = 0; i < items.length; i++) {
+      const {text, styleClass = '', separator = false} = items[i];
+      let entry = this._menuRows[i];
+      if (entry && entry.separator !== separator) {
+        entry.row.destroy();
+        entry = null;
+      }
+      if (!entry) {
+        const row = separator
+          ? new PopupMenu.PopupSeparatorMenuItem()
+          : new PopupMenu.PopupMenuItem(text, {reactive: false});
+        entry = {row, separator};
+        this._menuRows[i] = entry;
+        this._poolSection.addMenuItem(row, i);
+      }
+      if (!separator) {
+        setLabelText(entry.row.label, text);
+        if (entry.styleClass !== styleClass) {
+          if (entry.styleClass)
+            entry.row.label.remove_style_class_name(entry.styleClass);
+          if (styleClass)
+            entry.row.label.add_style_class_name(styleClass);
+          entry.styleClass = styleClass;
+        }
+      }
+    }
+    while (this._menuRows.length > items.length)
+      this._menuRows.pop().row.destroy();
   }
 
   _renderPools(usage) {
     if (!this._usageBox || !this._poolSection)
       return;
 
-    for (const child of this._usageBox.get_children())
-      child.destroy();
-    this._poolSection.removeAll();
-
-    const pools = usage?.pools ?? [];
+    const panel = [];
+    const menu = [];
+    const pools = (usage?.pools ?? []).slice(0, MAX_VISIBLE_POOLS);
     if (pools.length === 0) {
-      const placeholder = this._makePanelLabel(
-        '5h -- / 7d --',
-        'codex-local-window codex-local-unknown'
-      );
-      this._usageBox.add_child(placeholder);
-      this._poolSection.addMenuItem(new PopupMenu.PopupMenuItem(
-        'No local quota snapshot found yet',
-        {reactive: false}
-      ));
-      return;
+      panel.push({text: '5h -- / 7d --', styleClass: 'codex-local-window codex-local-unknown'});
+      menu.push({text: 'No local quota snapshot found yet'});
     }
 
     pools.forEach((pool, poolIndex) => {
-      if (poolIndex > 0) {
-        this._usageBox.add_child(this._makePanelLabel(
-          '|',
-          'codex-local-pool-divider'
-        ));
-      }
+      if (poolIndex > 0)
+        panel.push({text: '|', styleClass: 'codex-local-pool-divider'});
 
       const poolName = panelPoolName(pool);
       if (poolName) {
-        this._usageBox.add_child(this._makePanelLabel(
-          poolName,
-          'codex-local-pool-name'
-        ));
+        panel.push({
+          text: poolName.slice(0, MAX_LABEL_CHARS),
+          styleClass: 'codex-local-pool-name',
+        });
       }
 
-      const windows = pool.windows ?? [];
+      const windows = (pool.windows ?? []).slice(0, MAX_VISIBLE_WINDOWS);
       windows.forEach((limit, windowIndex) => {
-        if (windowIndex > 0) {
-          this._usageBox.add_child(this._makePanelLabel(
-            '/',
-            'codex-local-separator'
-          ));
-        }
-
+        if (windowIndex > 0)
+          panel.push({text: '/', styleClass: 'codex-local-separator'});
         const visibleLimit = isLimitExpired(limit) ? null : limit;
-        const label = this._makePanelLabel(
-          `${windowText(limit)} ${percentText(visibleLimit)}`,
-          'codex-local-window codex-local-unknown',
-          visibleLimit
-        );
-        this._usageBox.add_child(label);
+        panel.push({
+          text: `${windowText(limit)} ${percentText(visibleLimit)}`,
+          styleClass: `codex-local-window ${levelClass(visibleLimit)}`,
+        });
       });
 
-      const poolTitle = new PopupMenu.PopupMenuItem(pool.name, {reactive: false});
-      poolTitle.label.add_style_class_name('codex-local-pool-title');
-      this._poolSection.addMenuItem(poolTitle);
-
+      menu.push({text: pool.name.slice(0, MAX_LABEL_CHARS), styleClass: 'codex-local-pool-title'});
       for (const limit of windows) {
-        this._poolSection.addMenuItem(new PopupMenu.PopupMenuItem(
-          popupWindowText(limit),
-          {reactive: false}
-        ));
+        menu.push({text: popupWindowText(limit)});
+        const source = limit.sourceKind === 'session-jsonl' ? 'session JSONL' : 'response log';
+        menu.push({
+          text: `${formatFreshness(limit.observedAtMs, 'Updated')} · ${source}`,
+          styleClass: 'codex-local-muted',
+        });
       }
-
-      const poolFreshness = new PopupMenu.PopupMenuItem(
-        formatFreshness(pool.observedAtMs, 'Updated'),
-        {reactive: false}
-      );
-      poolFreshness.label.add_style_class_name('codex-local-muted');
-      this._poolSection.addMenuItem(poolFreshness);
-
+      menu.push({
+        text: formatFreshness(pool.observedAtMs, 'Updated'),
+        styleClass: 'codex-local-muted',
+      });
       if (poolIndex < pools.length - 1)
-        this._poolSection.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        menu.push({separator: true});
     });
+
+    this._syncPanelLabels(panel);
+    this._syncMenuRows(menu);
   }
 
   _startTimer() {
@@ -401,7 +423,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
       this._reader.clearCache();
 
     if (this._refreshInFlight) {
-      this._refreshQueued = true;
+      this._refreshQueued ||= force;
       return;
     }
 
@@ -433,26 +455,30 @@ export default class CodexLocalStatusBarExtension extends Extension {
 
       if (usage.readState === 'error') {
         this._renderPools(this._lastUsage);
-        this._freshnessItem.label.text = this._lastUsage
+        setLabelText(this._freshnessItem.label, this._lastUsage
           ? formatFreshness(this._lastUsage.observedAtMs, 'Read failed · previous snapshot')
-          : 'Local quota read failed; see GNOME Shell logs';
-        this._sourceItem.label.text = 'Source: local quota sources could not be read';
+          : 'Local quota read failed; see GNOME Shell logs');
+        setLabelText(this._sourceItem.label, 'Source: local quota sources failed · retries delayed');
         return;
       }
 
       this._lastUsage = usage;
       this._renderPools(usage);
-      this._freshnessItem.label.text = formatFreshness(usage.observedAtMs);
+      setLabelText(this._freshnessItem.label, formatFreshness(usage.observedAtMs));
+      let sourceText;
 
-      if (usage.sourceKind === 'local-response-log') {
-        this._sourceItem.label.text = `Source: Codex local response log · session fallback · ${this._refreshSeconds()}s`;
+      if (usage.sourceKind === 'mixed-local') {
+        sourceText = `Source: Codex response log + session JSONL · ${this._refreshSeconds()}s`;
+      } else if (usage.sourceKind === 'local-response-log') {
+        sourceText = `Source: Codex local response log · session fallback · ${this._refreshSeconds()}s`;
       } else if (usage.sourceKind === 'session-jsonl') {
-        this._sourceItem.label.text = `Source: Codex session JSONL · ${usage.scannedFiles} file(s) · ${this._refreshSeconds()}s`;
+        sourceText = `Source: Codex session JSONL · ${usage.scannedFiles} file(s) · ${this._refreshSeconds()}s`;
       } else {
-        this._sourceItem.label.text = `Source: no local quota snapshot · ${this._refreshSeconds()}s`;
+        sourceText = `Source: no local quota snapshot · ${this._refreshSeconds()}s`;
       }
       if (usage.readState === 'degraded')
-        this._sourceItem.label.text += ' · one local source failed';
+        sourceText += ' · one local source failed · retries delayed';
+      setLabelText(this._sourceItem.label, sourceText);
     } catch (error) {
       if (cancellable.is_cancelled() || reader !== this._reader)
         return;
@@ -462,7 +488,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
         return;
 
       this._renderPools(this._lastUsage);
-      this._freshnessItem.label.text = 'Local quota read failed; see GNOME Shell logs';
+      setLabelText(this._freshnessItem.label, 'Local quota read failed; see GNOME Shell logs');
     } finally {
       if (reader !== this._reader)
         return;

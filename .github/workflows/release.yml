@@ -37,6 +37,7 @@ jobs:
           mkdir -p .release/lib .release/icons .release/schemas dist
           cp metadata.json extension.js prefs.js stylesheet.css .release/
           cp lib/rate-limits.js lib/session-reader.js lib/log-reader.js lib/usage-reader.js .release/lib/
+          cp lib/session-worker-reader.js lib/session-worker.js .release/lib/
           cp icons/codex.svg .release/icons/
           cp schemas/org.gnome.shell.extensions.codex-local-status-bar.gschema.xml .release/schemas/
           glib-compile-schemas --strict .release/schemas

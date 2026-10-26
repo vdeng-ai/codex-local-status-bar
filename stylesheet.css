@@ -9,14 +9,12 @@
 .codex-local-icon {
   width: 16px;
   height: 16px;
-  background-size: contain;
+  background-size: 16px 16px;
   background-repeat: no-repeat;
-  background-position: center;
   margin: 0 2px 0 0;
 }
 
 .codex-local-window {
-  font-feature-settings: "tnum";
   font-weight: 600;
 }
 

@@ -18,6 +18,7 @@
 - 不处理 access token / refresh token / cookie / API key
 - 不请求 OpenAI、ChatGPT 或第三方接口
 - 使用异步 Gio 分块读取和增量解析，避免大文件阻塞 GNOME Shell
+- 会话解析在扩展管理的独立 GJS 子进程中进行并保留增量缓存；禁用扩展或取消读取时结束子进程
 - 使用目录变化通知缓存文件信息，未变化时不重复扫描历史目录
 - 按各窗口的配额事件时间合并数据；未知重置时间不隐藏有效配额
 - 弹出菜单区分暂无数据、读取失败和成功回退
@@ -26,7 +27,7 @@
 - 本地刷新间隔可选 **15 / 30 / 60 / 120 秒**
 - 支持手动刷新
 - GNOME 原生 Preferences 设置界面
-- 无 telemetry、analytics、后台 daemon；`sqlite3` 仅作为可选的只读本地日志读取工具
+- 无 telemetry、analytics、独立后台 daemon；GJS 子进程随扩展结束，`sqlite3` 仅作为可选的只读本地日志读取工具
 
 ## 工作原理
 
@@ -85,6 +86,7 @@ codex-local-status-bar@vdeng-ai.github.io.shell-extension.zip
 安装：
 
 ```bash
+gnome-extensions disable codex-local-status-bar@vdeng-ai.github.io
 gnome-extensions install --force \
   codex-local-status-bar@vdeng-ai.github.io.shell-extension.zip
 ```
@@ -103,7 +105,9 @@ cd codex-local-status-bar
 bash install.sh
 ```
 
-然后注销并重新登录。
+安装器会先准备并校验文件，再停用旧版本；安装完成后保持禁用。保存工作并注销、重新登录，然后执行上面的启用命令。仅禁用/启用不能可靠加载新代码。
+
+桌面故障对应的防护、验证和更新说明见 [桌面稳定性防护](docs/desktop-safety.zh-CN.md)。
 
 > 不建议用 `Alt+F2 → r` 更新本扩展。多个第三方 GNOME 扩展同时存在时，原地重启 Shell 可能卡住。
 

@@ -31,7 +31,7 @@ async function read(home, code = '') {
     const GLib = imports.gi.GLib;
     const loop = new GLib.MainLoop(null, false);
     import(GLib.getenv('READER_URI')).then(async ({LocalUsageReader}) => {
-      const reader = new LocalUsageReader();
+      const reader = new LocalUsageReader({retryBaseSeconds: 0});
       const probe = {};
       ${code}
       const usage = await reader.readLatest();
@@ -85,6 +85,79 @@ test('selects quota event timestamps rather than transcript mtimes', async t => 
   assert.equal(usage.weekly.remainingPercent, 60);
   assert.equal(usage.observedAtMs, Date.parse('2026-10-10T11:00:00Z'));
   assert.equal(usage.scannedFiles, 2);
+});
+
+test('reads fresh session quotas in a separate cached process instead of stale log quotas', async t => {
+  const home = await fixture(t);
+  await database(home, [[1792681777, {
+    ...headers('0'), 'x-codex-secondary-used-percent': '100',
+    'x-codex-primary-reset-at': '1792699777',
+  }]]);
+  const path = join(home, 'sessions', 'fresh.jsonl');
+  await writeFile(path, 'x'.repeat(8 * 1024 * 1024) + '\n' + event('2026-10-26T00:00:00Z', 4));
+  const usage = await read(home, `
+    const Gio = imports.gi.Gio;
+    const first = await reader.readLatest();
+    const process = reader._sessionReader._worker.process;
+    probe.childPid = process.get_identifier();
+    probe.parentPid = new Gio.Credentials().get_unix_pid();
+    probe.firstBytes = first.readBytes;
+    const second = await reader.readLatest();
+    probe.secondBytes = second.readBytes;
+    probe.sameChild = reader._sessionReader._worker.process === process;
+    reader._sessionReader.destroy();
+    await new Promise(resolve => process.wait_async(null, (source, result) => {
+      source.wait_finish(result);
+      probe.exited = source.get_if_exited() || source.get_if_signaled();
+      resolve();
+    }));
+    const {SessionWorkerReader} = await import(${JSON.stringify(new URL('../lib/session-worker-reader.js', import.meta.url).href)});
+    reader._sessionReader = new SessionWorkerReader();
+  `);
+  assert.notEqual(Number(usage.probe.childPid), usage.probe.parentPid);
+  assert.equal(usage.probe.sameChild, true);
+  assert.equal(usage.probe.exited, true);
+  assert.ok(usage.probe.firstBytes >= 8 * 1024 * 1024);
+  assert.equal(usage.probe.secondBytes, 0);
+  assert.equal(usage.fiveHour.remainingPercent, 96);
+  assert.equal(usage.weekly.remainingPercent, 86);
+  assert.equal(usage.fiveHour.sourceKind, 'session-jsonl');
+  assert.equal(usage.weekly.sourceKind, 'session-jsonl');
+  assert.equal(usage.sourceKind, 'mixed-local');
+});
+
+test('terminates a stalled session worker on timeout and starts a fresh worker on retry', async t => {
+  const home = await fixture(t);
+  await database(home, [[1791630000, headers()]]);
+  await writeFile(join(home, 'sessions', 'fresh.jsonl'), event('2026-10-26T00:00:00Z', 4));
+  const stalledPath = join(home, 'stalled-worker.js');
+  await writeFile(stalledPath, "import GLib from 'gi://GLib'; new GLib.MainLoop(null, false).run();");
+  const usage = await read(home, `
+    reader._sourceTimeoutSeconds = 1;
+    const original = reader._sessionReader._workerPath;
+    reader._sessionReader._workerPath = ${JSON.stringify(stalledPath)};
+    const pending = reader.readLatest();
+    await new Promise(resolve => GLib.timeout_add(0, 50, () => {
+      resolve(); return GLib.SOURCE_REMOVE;
+    }));
+    const process = reader._sessionReader._worker.process;
+    const stalled = await pending;
+    probe.state = stalled.readState;
+    probe.error = stalled.sessionError?.message;
+    await new Promise(resolve => process.wait_async(null, (source, result) => {
+      source.wait_finish(result);
+      probe.exited = source.get_if_exited() || source.get_if_signaled();
+      resolve();
+    }));
+    probe.workerCleared = reader._sessionReader._worker === null;
+    reader._sessionReader._workerPath = original;
+  `);
+  assert.equal(usage.probe.state, 'degraded');
+  assert.match(usage.probe.error, /Session JSONL read timed out/);
+  assert.equal(usage.probe.exited, true);
+  assert.equal(usage.probe.workerCleared, true);
+  assert.equal(usage.readState, 'ok');
+  assert.equal(usage.fiveHour.remainingPercent, 96);
 });
 
 test('finishes a refresh while Shell redraw work keeps the main loop busy', async t => {
@@ -288,10 +361,12 @@ test('cancellation releases a refresh even if both source callbacks never arrive
     catch (error) { probe.error = error.message; }
     probe.elapsedMs = (GLib.get_monotonic_time() - start) / 1000;
     probe.cancelled = sources.length === 2 && sources.every(source => source.is_cancelled());
+    probe.backoffCount = reader._failures.size;
     [reader._logReader.readLatest, reader._sessionReader.readLatest] = originals;
   `);
   assert.equal(usage.probe.error, 'Cancelled');
   assert.equal(usage.probe.cancelled, true);
+  assert.equal(usage.probe.backoffCount, 0);
   assert.ok(usage.probe.elapsedMs < 1000);
   assert.equal(usage.readState, 'empty');
 });
@@ -358,4 +433,117 @@ test('a newer partial session preserves the log weekly window in the complete re
   assert.equal(usage.readState, 'ok');
   assert.equal(usage.fiveHour.remainingPercent, 75);
   assert.equal(usage.weekly.remainingPercent, 83);
+});
+
+test('rejects oversized, malformed, and invalid worker responses and recovers cleanly', async t => {
+  for (const [name, output, errorPattern] of [
+    ['oversized', 'x'.repeat(32 * 1024), 'exceeds 16 KiB'],
+    ['malformed', '{broken', 'JSON'],
+    ['null', 'null', 'Invalid session worker response'],
+    ['invalid-summary', JSON.stringify({usage: {fiveHour: {remainingPercent: 999}}}), 'Invalid session worker quota summary'],
+  ]) {
+    await t.test(name, async t => {
+      const home = await fixture(t);
+      await writeFile(join(home, 'sessions', 'quota.jsonl'), event('2026-10-26T00:00:00Z'));
+      const fake = join(home, 'bad-worker.js');
+      await writeFile(fake, `import GLib from 'gi://GLib';
+        print(${JSON.stringify(output)});
+        new GLib.MainLoop(null, false).run();`);
+      const usage = await read(home, `
+        const worker = reader._sessionReader;
+        const original = worker._workerPath;
+        worker._workerPath = ${JSON.stringify(fake)};
+        const start = GLib.get_monotonic_time();
+        const failed = await reader.readLatest();
+        probe.error = failed.sessionError?.message;
+        probe.elapsedMs = (GLib.get_monotonic_time() - start) / 1000;
+        probe.workerCleared = worker._worker === null;
+        worker._workerPath = original;
+      `);
+      assert.match(usage.probe.error, new RegExp(errorPattern, 'i'));
+      assert.equal(usage.probe.workerCleared, true);
+      assert.ok(usage.probe.elapsedMs < 3000);
+      assert.equal(usage.fiveHour.remainingPercent, 75);
+    });
+  }
+});
+
+test('worker has its own read deadline even without the source watchdog', async t => {
+  const home = await fixture(t);
+  const fake = join(home, 'stalled-worker.js');
+  await writeFile(fake, "import GLib from 'gi://GLib'; new GLib.MainLoop(null, false).run();");
+  const usage = await read(home, `
+    const worker = reader._sessionReader;
+    const original = worker._workerPath;
+    worker._workerPath = ${JSON.stringify(fake)};
+    worker._timeoutSeconds = 1;
+    const pending = worker.readLatest();
+    const process = worker._worker.process;
+    try { await pending; } catch (error) { probe.error = error.message; }
+    await new Promise(resolve => process.wait_async(null, (source, result) => {
+      source.wait_finish(result);
+      probe.exited = source.get_if_exited() || source.get_if_signaled();
+      resolve();
+    }));
+    probe.workerCleared = worker._worker === null;
+    worker._workerPath = original;
+  `);
+  assert.match(usage.probe.error, /Session worker read timed out after 1s/);
+  assert.equal(usage.probe.exited, true);
+  assert.equal(usage.probe.workerCleared, true);
+  assert.equal(usage.readState, 'empty');
+});
+
+test('worker summaries discard unexpected fields instead of retaining them in Shell', async t => {
+  const home = await fixture(t);
+  const fake = join(home, 'extra-worker.js');
+  const summary = {scannedFiles: 0, scannedDirectories: 0, readBytes: 0,
+    observedAtMs: null, fiveHour: null, weekly: null, transcript: 'must be discarded'};
+  await writeFile(fake, `import GLib from 'gi://GLib';
+    print(${JSON.stringify(JSON.stringify({usage: summary}))});
+    new GLib.MainLoop(null, false).run();`);
+  const usage = await read(home, `
+    const worker = reader._sessionReader;
+    const original = worker._workerPath;
+    worker._workerPath = ${JSON.stringify(fake)};
+    const summary = await worker.readLatest();
+    probe.hasTranscript = Object.hasOwn(summary, 'transcript');
+    worker._stop(worker._worker);
+    worker._workerPath = original;
+  `);
+  assert.equal(usage.probe.hasTranscript, false);
+});
+
+test('source failures back off independently up to five minutes and cache clearing respects cooldown', async t => {
+  const home = await fixture(t);
+  await database(home, [[1791630000, headers()]]);
+  const usage = await read(home, `
+    reader._retryBaseSeconds = 60;
+    const original = reader._sessionReader.readLatest;
+    let calls = 0;
+    reader._sessionReader.readLatest = async () => { calls++; throw new Error('fixture failure'); };
+    const first = await reader.readLatest();
+    reader.clearCache();
+    const cooled = await reader.readLatest();
+    probe.callsDuringCooldown = calls;
+    probe.logRemaining = cooled.fiveHour?.remainingPercent;
+    probe.state = cooled.readState;
+    probe.delays = [];
+    const name = 'Session JSONL';
+    for (let i = 0; i < 4; i++) {
+      const failure = reader._failures.get(name);
+      probe.delays.push(Math.round((failure.retryAtUs - GLib.get_monotonic_time()) / 1_000_000));
+      failure.retryAtUs = 0;
+      if (i < 3) await reader.readLatest();
+    }
+    reader._sessionReader.readLatest = original;
+    await reader.readLatest();
+    probe.recovered = !reader._failures.has(name);
+  `);
+  assert.equal(usage.probe.callsDuringCooldown, 1);
+  assert.equal(usage.probe.logRemaining, 88);
+  assert.equal(usage.probe.state, 'degraded');
+  assert.deepEqual(usage.probe.delays, [60, 120, 240, 300]);
+  assert.equal(usage.probe.recovered, true);
+  assert.equal(usage.readState, 'ok');
 });

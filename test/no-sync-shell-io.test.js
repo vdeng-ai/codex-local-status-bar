@@ -5,6 +5,7 @@ import test from 'node:test';
 const SHELL_IO_FILES = [
   'extension.js',
   'lib/session-reader.js',
+  'lib/session-worker-reader.js',
   'lib/log-reader.js',
   'lib/usage-reader.js',
 ];
@@ -23,4 +24,18 @@ test('GNOME Shell runtime avoids synchronous file IO', async () => {
       assert.doesNotMatch(source, pattern, `${file} must not use ${description}`);
     }
   }
+});
+
+test('Shell import graph never loads the transcript parser or worker entry point', async () => {
+  const visited = new Set();
+  async function visit(url) {
+    if (visited.has(url.href)) return;
+    visited.add(url.href);
+    assert.doesNotMatch(url.pathname, /\/(session-reader|session-worker)\.js$/,
+      'transcript parsing must stay in the child process');
+    const source = await readFile(url, 'utf8');
+    for (const match of source.matchAll(/(?:from\s*|import\s*\()['"](\.\.?\/[^'"]+)['"]/g))
+      await visit(new URL(match[1], url));
+  }
+  await visit(new URL('../extension.js', import.meta.url));
 });

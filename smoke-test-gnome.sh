@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-for cmd in gnome-shell gnome-extensions glib-compile-schemas timeout; do
+for cmd in gnome-shell gnome-extensions glib-compile-schemas timeout python3 gjs; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "$cmd not found" >&2
     exit 1
@@ -29,14 +29,55 @@ mkdir -p "$DEST/lib" "$DEST/icons" "$DEST/schemas" "$TMP/config/glib-2.0/setting
 cp "$ROOT/metadata.json" "$ROOT/extension.js" "$ROOT/prefs.js" "$ROOT/stylesheet.css" "$DEST/"
 # Inspect the rendered panel in the isolated copy. ACTIVE alone does not prove
 # that the first asynchronous quota refresh has completed.
-sed -i '/this\._renderPools(usage);/a\      console.log(`Codex smoke panel: ${this._usageBox.get_children().map(child => child.text).join(" ")}`);' "$DEST/extension.js"
+python3 - "$DEST/extension.js" <<'PYCODE'
+import pathlib
+import sys
+path = pathlib.Path(sys.argv[1])
+source = path.read_text()
+source = source.replace('      this._renderPools(usage);', """      this._renderPools(usage);
+      if (!this._smokeReuseChecked) {
+        const panel = [...this._panelLabels];
+        const rows = this._menuRows.map(entry => entry.row);
+        for (let i = 0; i < 200; i++) {
+          this._renderPools(usage);
+          if (panel.length !== this._panelLabels.length ||
+              rows.length !== this._menuRows.length ||
+              !panel.every((actor, index) => actor === this._panelLabels[index]) ||
+              !rows.every((row, index) => row === this._menuRows[index].row))
+            throw new Error('Codex smoke actor reuse failed');
+        }
+        this._smokeReuseChecked = true;
+        console.log('Codex smoke reuse: PASS (200 refreshes)');
+      }
+      console.log(`Codex smoke panel: ${this._usageBox.get_children().map(child => child.text).join(' ')}`);""")
+path.write_text(source)
+PYCODE
 cp "$ROOT/lib/rate-limits.js" "$ROOT/lib/session-reader.js" "$ROOT/lib/log-reader.js" "$ROOT/lib/usage-reader.js" "$DEST/lib/"
+cp "$ROOT/lib/session-worker-reader.js" "$ROOT/lib/session-worker.js" "$DEST/lib/"
 cp "$ROOT/icons/codex.svg" "$DEST/icons/"
 cp "$ROOT/schemas/org.gnome.shell.extensions.codex-local-status-bar.gschema.xml" "$DEST/schemas/"
 glib-compile-schemas "$DEST/schemas"
 
+# Preserve only the parent compositor socket for the optional nested backend.
+export GNOME_SMOKE_PARENT_DISPLAY="${WAYLAND_DISPLAY:-}"
+if [[ -n "$GNOME_SMOKE_PARENT_DISPLAY" && "$GNOME_SMOKE_PARENT_DISPLAY" != /* ]]; then
+  export GNOME_SMOKE_PARENT_DISPLAY="${XDG_RUNTIME_DIR:-}/$GNOME_SMOKE_PARENT_DISPLAY"
+fi
 export XDG_DATA_HOME="$TMP/data"
 export XDG_CONFIG_HOME="$TMP/config"
+export XDG_CACHE_HOME="$TMP/cache"
+export XDG_STATE_HOME="$TMP/state"
+export XDG_RUNTIME_DIR="$TMP/runtime"
+export GNOME_SHELL_SESSION_MODE=user
+export GDK_BACKEND=wayland
+export GIO_USE_VFS=local
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+# A login shell would execute the users profile (possibly xhost or other
+# desktop commands). Headless tests must also avoid the live display socket.
+if [[ "${GNOME_SMOKE_HEADLESS:-0}" == 1 ]]; then
+  unset DISPLAY
+fi
+export WAYLAND_DISPLAY=codex-smoke
 export GSETTINGS_BACKEND=keyfile
 export GSETTINGS_SCHEMA_DIR="$DEST/schemas"
 export CODEX_HOME="$TMP/codex"
@@ -45,8 +86,27 @@ cat >"$CODEX_HOME/sessions/fixture.jsonl" <<'EOF'
 {"timestamp":"2026-10-11T00:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":25,"window_minutes":300},"secondary":{"used_percent":40,"window_minutes":10080}}}}
 EOF
 
+if [[ "${GNOME_SMOKE_LARGE_FIXTURE:-0}" == 1 ]]; then
+  # Reproduce histories that previously caused the Shell session reader to
+  # time out and leave only an old 0%-remaining response-log snapshot visible.
+  python3 - "$CODEX_HOME" <<'PY'
+import pathlib
+import sys
+root = pathlib.Path(sys.argv[1])
+quota = (root / 'sessions/fixture.jsonl').read_bytes()
+line = b'{"type":"event_msg","payload":{"text":"' + b'x' * 960 + b'"}}\n'
+for index in range(20):
+    (root / f'sessions/large-{index}.jsonl').write_bytes(line * 8192 + quota)
+PY
+  sqlite3 "$CODEX_HOME/logs_2.sqlite" <<'SQL'
+CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, feedback_log_body TEXT);
+INSERT INTO logs VALUES (1, 1760000000, 0,
+  'headers={"x-codex-primary-used-percent":"0","x-codex-primary-window-minutes":"300","x-codex-primary-reset-at":"1760000300","x-codex-secondary-used-percent":"100","x-codex-secondary-window-minutes":"10080"}');
+SQL
+fi
+
 set +e
-dbus-run-session bash -lc '
+dbus-run-session bash -c '
   set -u
   UUID="codex-local-status-bar@vdeng-ai.github.io"
   SCHEMA_ID="org.gnome.shell.extensions.codex-local-status-bar"
@@ -54,11 +114,14 @@ dbus-run-session bash -lc '
 
   gsettings set org.gnome.shell disable-user-extensions false
   gsettings set org.gnome.shell enabled-extensions "['\''$UUID'\'']"
+  gsettings set org.gnome.desktop.screensaver lock-enabled false
+  gsettings set org.gnome.desktop.session idle-delay 0
+  gsettings set org.gnome.desktop.lockdown disable-lock-screen true
 
   if [[ "${GNOME_SMOKE_HEADLESS:-0}" == 1 ]]; then
-    gnome-shell --headless --wayland --virtual-monitor 1280x720 >"$LOG" 2>&1 &
+    gnome-shell --headless --wayland --wayland-display=codex-smoke --no-x11 --virtual-monitor 1280x720 >"$LOG" 2>&1 &
   else
-    gnome-shell --nested --wayland >"$LOG" 2>&1 &
+    WAYLAND_DISPLAY="$GNOME_SMOKE_PARENT_DISPLAY" gnome-shell --nested --wayland --wayland-display=codex-smoke >"$LOG" 2>&1 &
   fi
   SHELL_PID=$!
   trap '\''kill -TERM "$SHELL_PID" 2>/dev/null || true'\'' EXIT
@@ -69,7 +132,8 @@ dbus-run-session bash -lc '
     sleep 1
     INFO="$(timeout 3s gnome-extensions info "$UUID" 2>/dev/null || true)"
     if printf "%s\n" "$INFO" | grep -q "State: ACTIVE" &&
-        grep -Fq "Codex smoke panel: 5h 75% / 7d 60%" "$LOG"; then
+        grep -Fq "Codex smoke panel: 5h 75% / 7d 60%" "$LOG" &&
+        grep -Fq "Codex smoke reuse: PASS" "$LOG"; then
       STATE="ACTIVE"
       break
     fi
@@ -114,20 +178,32 @@ dbus-run-session bash -lc '
     exit 1
   fi
 
-  if grep -Ei "codex local status bar.*(failed|error)|extension codex-local-status-bar.*error" "$LOG" >/dev/null 2>&1; then
-    echo "Codex extension error found in nested Shell log" >&2
-    grep -Ei -C 3 "codex-local|codex local status bar" "$LOG" | tail -120 || true
-    kill -TERM "$SHELL_PID" 2>/dev/null || true
-    wait "$SHELL_PID" 2>/dev/null || true
+  echo "--- DISABLE/ENABLE LIFECYCLE ---"
+  for _ in $(seq 1 3); do
+    gnome-extensions disable "$UUID"
+    sleep 1
+    gnome-extensions enable "$UUID"
+    sleep 1
+    INFO="$(timeout 3s gnome-extensions info "$UUID" 2>/dev/null || true)"
+    if ! printf "%s\n" "$INFO" | grep -q "State: ACTIVE"; then
+      echo "Extension failed to re-enable" >&2
+      tail -120 "$LOG"
+      exit 1
+    fi
+  done
+  gnome-extensions disable "$UUID"
+  sleep 1
+
+  if grep -Ei "codex local status bar.*(failed|error)|extension codex-local-status-bar.*error|JS ERROR|sweeping|garbage collect|Theme parsing error.*(font-feature-settings|background-size|background-position)" "$LOG" >/dev/null 2>&1; then
+    echo "Extension, GC, or stylesheet error found in isolated Shell log" >&2
+    tail -120 "$LOG"
     exit 1
   fi
 
-  gnome-extensions disable "$UUID" >/dev/null 2>&1 || true
-  sleep 1
   kill -TERM "$SHELL_PID" 2>/dev/null || true
   wait "$SHELL_PID" 2>/dev/null || true
 
-  echo "GNOME nested smoke test: PASS (ACTIVE and panel 5h 75% / 7d 60%)"
+  echo "GNOME isolated smoke test: PASS (panel values, actor reuse, disable/enable, clean logs)"
 '
 STATUS=$?
 set -e

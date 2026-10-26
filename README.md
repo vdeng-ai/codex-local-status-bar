@@ -24,6 +24,7 @@ It keeps independent allowance pools separate. The normal Codex pool and GPT/Lun
 - Shows **remaining percentage**, reset time, and freshness of each local snapshot
 - Prefers Codex response headers already recorded in `~/.codex/logs_*.sqlite`
 - Falls back to `~/.codex/sessions/**/*.jsonl` (or `$CODEX_HOME/sessions`)
+- Reads session history in an extension-owned GJS child process with an incremental cache, keeping transcript parsing outside the Shell process
 - Does **not** read `~/.codex/auth.json`
 - Does **not** handle access tokens, refresh tokens, cookies, or API keys
 - Does **not** call OpenAI, ChatGPT, or any third-party endpoint
@@ -36,7 +37,7 @@ It keeps independent allowance pools separate. The normal Codex pool and GPT/Lun
 - Configurable **15 / 30 / 60 / 120 second** local refresh interval
 - Manual **Refresh local data** action
 - Native GNOME/Adwaita preferences window
-- No telemetry, analytics, daemon, or Node runtime; `sqlite3` is optional and used read-only for the freshest local response-log data
+- No telemetry, analytics, independent daemon, or Node runtime; the GJS child exits when the extension is disabled, and `sqlite3` is optional and used read-only for local response-log data
 
 ## Why local Codex data?
 
@@ -45,7 +46,7 @@ Recent Codex builds expose the freshest quota information in response headers th
 ```text
 ~/.codex/logs_*.sqlite ── read-only sqlite3 ──┐
                                              ├─ quota-pool parser ── GNOME top bar
-~/.codex/sessions/**/*.jsonl ─ async fallback ┘
+~/.codex/sessions/**/*.jsonl ─ GJS child + append cache ┘
 ```
 
 That means the extension does not need to reuse your Codex login session, refresh OAuth tokens, or poll a private backend endpoint.
@@ -101,6 +102,7 @@ Default values are Right, 14 px, and 30 seconds.
 ## Requirements
 
 - GNOME Shell 46–50
+- `gjs` command with GioUnix support (provided by Ubuntu 24.04's GJS/GLib packages)
 - Ubuntu 24.04 is the primary tested environment
 - Codex CLI / Codex app must already be writing local Codex data
 - `sqlite3` is recommended for the freshest `logs_*.sqlite` source; session JSONL remains the automatic fallback
@@ -123,6 +125,7 @@ find ~/.codex/sessions -type f -name '*.jsonl' | head
 Download the latest `*.shell-extension.zip` from [Releases](https://github.com/vdeng-ai/codex-local-status-bar/releases), then install it:
 
 ```bash
+gnome-extensions disable codex-local-status-bar@vdeng-ai.github.io
 gnome-extensions install --force \
   codex-local-status-bar@vdeng-ai.github.io.shell-extension.zip
 ```
@@ -147,9 +150,15 @@ cd codex-local-status-bar
 bash install.sh
 ```
 
-Then log out and back in.
+The installer stages and validates the package before disabling the old version, and leaves the extension disabled. Save your work, log out and back in, then run the enable command above. Disable/enable alone does not reliably reload cached JavaScript modules.
 
 > On GNOME 46+, this project intentionally recommends logging out/in instead of `Alt+F2 → r`. In-place Shell restarts can hang when several third-party extensions are loaded.
+
+## Desktop stability
+
+Periodic refreshes reuse panel/menu actors and update text or colors only when changed. Session parsing stays in a child process with a 30-second deadline and a 16 KiB quota-only response limit. Failing sources retry independently after 60, 120, 240, then 300 seconds; manual refresh respects this cooldown. Slow automatic refreshes do not queue catch-up scans. The UI is capped at eight pools and two windows per pool.
+
+See [desktop safety and recovery notes (中文)](docs/desktop-safety.zh-CN.md) for the incident context, limits, and regression procedure. These safeguards reduce extension workload; they do not repair an underlying GNOME/GJS defect.
 
 ## Upgrade from the pre-release development build
 
@@ -208,7 +217,9 @@ Before installing UI changes into your real desktop, run the isolated nested-She
 npm run smoke:gnome
 ```
 
-The smoke test uses a temporary extension directory and GSettings database, verifies the extension reaches `State: ACTIVE`, changes position/refresh/font settings live, and then shuts the nested Shell down.
+For the large-history regression, run `GNOME_SMOKE_LARGE_FIXTURE=1 npm run smoke:gnome`. It creates about 160 MB of transcripts and an obsolete response-log quota, then verifies that the panel renders the newer session percentages.
+
+The smoke test uses a temporary extension directory and GSettings database, verifies the extension reaches `State: ACTIVE` and renders quota percentages, changes position/refresh/font settings live, and then shuts the nested Shell down.
 
 The test suite also prevents runtime code from accidentally introducing:
 
@@ -233,6 +244,8 @@ icons/                   panel artwork
 schemas/                 GSettings schema
 lib/log-reader.js        read-only sqlite3 reader for persisted Codex response headers
 lib/session-reader.js    async session JSONL fallback reader + mtime cache
+lib/session-worker.js    child-process session reader and cache
+lib/session-worker-reader.js Shell-side child lifecycle and quota-only messages
 lib/usage-reader.js      merges/prioritizes local quota sources and pools
 lib/rate-limits.js       pure quota/header/session parser
 stylesheet.css           panel UI styles

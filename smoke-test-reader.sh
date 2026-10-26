@@ -48,8 +48,8 @@ const Gio = imports.gi.Gio;
 const loop = new GLib.MainLoop(null, false);
 
 import(GLib.getenv("READER_URI")).then(async module => {
+  const reader = new module.LocalUsageReader();
   try {
-    const reader = new module.LocalUsageReader();
     const usage = await reader.readLatest(new Gio.Cancellable());
     const codex = usage.pools.find(pool => pool.id === "codex");
     const reserve = usage.pools.find(pool => pool.id === "base_model_inference");
@@ -77,6 +77,7 @@ import(GLib.getenv("READER_URI")).then(async module => {
     printerr(error.stack ?? error.message ?? String(error));
     imports.system.exit(1);
   } finally {
+    reader.destroy();
     loop.quit();
   }
 }).catch(error => {

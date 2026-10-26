@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented here.
 
+## v0.3.3 — 2026-10-26
+
+### Fixed
+
+- parse session transcripts in one extension-owned GJS child process, keeping the append/index cache outside GNOME Shell and terminating the child on cancellation or disable
+- prevent large session histories from repeatedly timing out inside Shell while only an obsolete response-log snapshot remains visible
+- identify the actual source and update age of each quota window, including mixed log/session results
+- cover child reuse, timeout/restart, cleanup, and a GNOME panel fixture with about 160 MB of transcripts plus stale log quotas
+
+### Desktop stability
+
+- reuse panel labels and popup rows across refreshes; update text/classes only when changed and cap visible pool/window counts and label length
+- bound worker replies to 16 KiB, validate quota summaries, and give the worker its own read deadline
+- retry failing sources independently with 60–300 second exponential backoff; avoid automatic catch-up scans after slow refreshes
+- remove unsupported Shell stylesheet properties and use explicit icon background dimensions
+- stage/schema-check source installs before disabling the old extension, restore old files on replacement failure, and require a fresh login before enabling
+- add UI allocation/lifecycle, worker protocol, backoff, and installer rollback regressions; strengthen GNOME smoke testing with actor reuse, repeated disable/enable, error checks, and isolated runtime/display settings
+- document the incident risk path, verification limits, and recovery procedure
+
 ## v0.3.2 — 2026-10-20
 
 ### Fixed

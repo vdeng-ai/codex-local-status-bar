@@ -71,10 +71,14 @@ On each refresh it:
 
 1. asynchronously finds the newest local `logs_*.sqlite` database;
 2. when `sqlite3` exists, executes one fixed read-only query through `Gio.Subprocess`;
-3. asynchronously scans session JSONL as a fallback/secondary source;
+3. requests quota metadata from an extension-owned GJS child that asynchronously scans session JSONL as a fallback/secondary source;
 4. merges sources by timestamp while keeping quota pools independent.
 
-A new refresh is queued instead of overlapping a refresh already in flight. Up to 20 recent JSONL candidates are compared by quota-event timestamp. Files are read asynchronously in 64 KiB chunks with main-loop yields; subsequent refreshes parse only appended bytes. Partial UTF-8 sequences and JSONL tails are retained until complete, while lines exceeding 1 MiB of buffered characters are skipped to keep memory bounded. Directory change notifications invalidate cached metadata; if watches are unavailable, enumeration falls back to polling. Watches and parser caches are released on disable.
+Reads never overlap. Automatic ticks are skipped during a read; an explicit user refresh can queue one follow-up. Up to 20 recent JSONL candidates are compared by quota-event timestamp. Files are read asynchronously in 64 KiB chunks with main-loop yields; subsequent refreshes parse only appended bytes. Partial UTF-8 sequences and JSONL tails are retained until complete, while lines exceeding 1 MiB of buffered characters are skipped to keep memory bounded. Directory change notifications invalidate cached metadata; if watches are unavailable, enumeration falls back to polling. Watches and parser caches are released on disable.
+
+Transcript parsing and its garbage collection run in the child process, which retains the index and append cache between refreshes. Only quota snapshots and scan diagnostics cross its stdout pipe; transcript content is never returned to Shell. The child is terminated on cancellation, read timeout, or extension disable and exits when its stdin closes. It is not an independently installed service. The Shell-side pipe reader caps each response at 16 KiB before JSON decoding and validates a fixed quota-summary schema, discarding unknown fields. The worker also has its own 30-second read deadline. Failing sources independently back off for 60, 120, 240, then 300 seconds; clearing caches does not bypass this cooldown. Cancellation during disable does not count as a source failure.
+
+Panel/menu actors are reused on periodic refreshes, with text/style updates only when values change. Structural changes create or destroy only necessary actors. The visible UI is limited to eight pools, two windows per pool, and 64 characters per pool name. Unsupported Shell CSS properties are excluded.
 
 If `sqlite3` is absent or the response-log query cannot produce quota data, session JSONL remains available automatically.
 
@@ -94,6 +98,10 @@ The extension does not cross its security boundary to eliminate this lag. It wil
 
 `smoke-test-reader.sh` creates an isolated local SQLite response-log fixture plus session fallback and verifies that independent Codex and GPT Reserve pools are parsed correctly.
 
-`smoke-test-gnome.sh` loads the extension in an isolated nested GNOME Shell before UI changes are installed on the real desktop.
+`smoke-test-gnome.sh` loads the extension in an isolated nested/headless GNOME Shell, verifies actor reuse and repeated disable/enable, and rejects relevant JS/GC/CSS errors. It uses temporary configuration, cache, state, runtime and display paths with a private D-Bus session, avoids login profiles, and selects the generic user session mode.
+
+`test/panel-lifecycle.test.js` verifies actor reuse, bounded UI size, refresh de-duplication and stale asynchronous callbacks. Reader integration tests inject stalled, malformed and oversized workers and verify cleanup, retry and source backoff. `test/install.test.js` uses mocked desktop commands to verify install preparation, safe disabling and rollback without changing the real desktop.
+
+Source installs stage and schema-check files before disabling the installed extension; failed replacement restores the old directory. Installation never hot-enables the extension. Save work and log out/in before enabling it so cached Shell modules are replaced.
 
 These automated checks are conservative guardrails rather than a formal security proof. Code review remains required for changes to `extension.js`, `prefs.js`, and `lib/`.
