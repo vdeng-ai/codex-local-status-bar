@@ -176,7 +176,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
 
     const icon = new St.Widget({
       style_class: 'codex-local-icon',
-      style: iconStyleForFile(this.path, 'codex.svg'),
+      style: iconStyleForFile(this.path, 'quota-mark.svg'),
       y_align: Clutter.ActorAlign.CENTER,
     });
 

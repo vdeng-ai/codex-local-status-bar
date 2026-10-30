@@ -1,3 +1,5 @@
+<img src="icons/logo.svg" width="96" height="96" alt="Codex Local Status Bar 项目 Logo">
+
 # Codex Local Status Bar
 
 > 一个轻量的 GNOME Shell 扩展：在顶栏直接显示 Codex 的多个配额池，只读取 Codex 已经写入本机的数据。
@@ -5,7 +7,7 @@
 [English](README.md)
 
 ```text
-[Codex 图标]  5h 88% / 7d 83% | Reserve 7d 100%
+[配额图标]  5h 88% / 7d 83% | Reserve 7d 100%
 ```
 
 ## 特点
@@ -177,6 +179,8 @@ State: ACTIVE
 ## 免责声明
 
 本项目为非官方独立项目，与 OpenAI 无隶属或背书关系。OpenAI、ChatGPT 和 Codex 为 OpenAI 的商标。
+
+项目使用独立设计的“终端括号＋配额柱”标识，不使用 OpenAI 或 ChatGPT Logo。素材与生成记录见[项目视觉标识](docs/branding/README.md)。
 
 ## License
 

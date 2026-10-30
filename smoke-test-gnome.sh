@@ -54,7 +54,7 @@ path.write_text(source)
 PYCODE
 cp "$ROOT/lib/rate-limits.js" "$ROOT/lib/session-reader.js" "$ROOT/lib/log-reader.js" "$ROOT/lib/usage-reader.js" "$DEST/lib/"
 cp "$ROOT/lib/session-worker-reader.js" "$ROOT/lib/session-worker.js" "$DEST/lib/"
-cp "$ROOT/icons/codex.svg" "$DEST/icons/"
+cp "$ROOT/icons/quota-mark.svg" "$DEST/icons/"
 cp "$ROOT/schemas/org.gnome.shell.extensions.codex-local-status-bar.gschema.xml" "$DEST/schemas/"
 glib-compile-schemas "$DEST/schemas"
 

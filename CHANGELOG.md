@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here.
 
+## Unreleased
+
+### Changed
+
+- replace the ChatGPT knot artwork with an independent terminal-brackets-and-quota-bars logo, with a single-color SVG for the 16px GNOME panel and a color SVG for project documentation
+- update source installation and GNOME smoke-test assets to use the new quota mark
+
 ## v0.3.3 — 2026-10-26
 
 ### Fixed

@@ -33,7 +33,7 @@ trap cleanup EXIT
 mkdir -p "$STAGE/lib" "$STAGE/icons" "$STAGE/schemas"
 cp "$ROOT/metadata.json" "$ROOT/extension.js" "$ROOT/prefs.js" "$ROOT/stylesheet.css" "$STAGE/"
 cp "$ROOT/lib/"*.js "$STAGE/lib/"
-cp "$ROOT/icons/codex.svg" "$STAGE/icons/"
+cp "$ROOT/icons/quota-mark.svg" "$STAGE/icons/"
 cp "$ROOT/schemas/org.gnome.shell.extensions.codex-local-status-bar.gschema.xml" "$STAGE/schemas/"
 glib-compile-schemas --strict "$STAGE/schemas"
 

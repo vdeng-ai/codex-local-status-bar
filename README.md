@@ -1,3 +1,5 @@
+<img src="icons/logo.svg" width="96" height="96" alt="Codex Local Status Bar project logo">
+
 # Codex Local Status Bar
 
 > A lightweight GNOME Shell extension that shows Codex quota pools directly in the top bar — using only data that Codex has already written locally.
@@ -11,7 +13,7 @@
 [![GitHub Release](https://img.shields.io/github/v/release/vdeng-ai/codex-local-status-bar?display_name=tag)](https://github.com/vdeng-ai/codex-local-status-bar/releases)
 
 ```text
-[Codex icon]  5h 88% / 7d 83% | Reserve 7d 100%
+[Quota mark]  5h 88% / 7d 83% | Reserve 7d 100%
 ```
 
 Codex Local Status Bar is designed for people who use the Codex CLI or Codex desktop tooling on GNOME and want a small, always-visible quota indicator without another account integration or background API client.
@@ -276,6 +278,8 @@ This project intentionally does **not** copy the API/OAuth provider architecture
 ## Disclaimer
 
 This is an independent, unofficial project and is not affiliated with or endorsed by OpenAI. OpenAI, ChatGPT, and Codex are trademarks of OpenAI.
+
+The project uses its own terminal-brackets-and-quota-bars logo, rather than the OpenAI or ChatGPT logo. Artwork and generation notes: [Project identity](docs/branding/README.md).
 
 ## License
 
