@@ -1,142 +1,22 @@
-<img src="icons/logo.svg" width="96" height="96" alt="Codex Local Status Bar project logo">
+<img src="icons/logo.svg" width="64" height="64" alt="Codex Local Status Bar project logo">
 
 # Codex Local Status Bar
 
-> A lightweight GNOME Shell extension that shows local Codex and optional Antigravity (AGY) quota snapshots in the top bar.
+See how much **OpenAI Codex quota** you have left in the **GNOME Shell top bar** on Linux. Track 5-hour and weekly limits from Codex CLI or Codex App, then click the indicator for reset times. You can also show Antigravity CLI quota.
 
-[简体中文](README.zh-CN.md)
+**Lightweight local reads. Zero extra API requests. No access to login credentials.**
 
-![GNOME Shell](https://img.shields.io/badge/GNOME%20Shell-46--50-4A86CF?logo=gnome&logoColor=white)
-![Ubuntu](https://img.shields.io/badge/Ubuntu-24.04%20tested-E95420?logo=ubuntu&logoColor=white)
-![GJS](https://img.shields.io/badge/GJS-ESM-F7DF1E?logo=javascript&logoColor=111)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![GitHub Release](https://img.shields.io/github/v/release/vdeng-ai/codex-local-status-bar?display_name=tag)](https://github.com/vdeng-ai/codex-local-status-bar/releases)
+[Download latest release](https://github.com/vdeng-ai/codex-local-status-bar/releases/latest) · [Install](#installation) · [简体中文](README.zh-CN.md)
 
-```text
-[Quota mark]  Codex 5h 88% / 7d 83% 1/2
-```
+![GNOME top bar and quota popup showing sample Codex, GPT Reserve, and Antigravity Gemini quotas](docs/gnome-quota.png)
 
-Codex Local Status Bar is designed for people who use the Codex CLI or Codex desktop tooling on GNOME and want a small, always-visible quota indicator without another account integration or background API client.
-
-It keeps independent allowance pools separate. When multiple pools are detected (such as Codex and GPT/Luna Reserve), the top bar rotates through one group at a time by default—pausing while hovered or when the popup menu is open—or can display all pools side by side.
+*Sample quota data.*
 
 ## Highlights
 
-- **Multiple independent quota pools** in the GNOME top bar (rotates one group at a time when multiple pools exist, or displays them side by side)
-- Shows **remaining percentage**, reset time, and freshness of each local snapshot
-- Prefers Codex response headers already recorded in `~/.codex/logs_*.sqlite`
-- Falls back to `~/.codex/sessions/**/*.jsonl` (or `$CODEX_HOME/sessions`)
-- Reads session history in an extension-owned GJS child process with an incremental cache, keeping transcript parsing outside the Shell process
-- Does **not** read `~/.codex/auth.json`
-- Does **not** handle access tokens, refresh tokens, cookies, or API keys
-- Does **not** call OpenAI, ChatGPT, or any third-party endpoint
-- Chunked async Gio reads and incremental parsing to keep GNOME Shell responsive
-- Directory change notifications avoid rescanning unchanged history
-- Merges each quota window by event timestamp; unknown reset times remain visible
-- Popup distinguishes unavailable snapshots, source failures, and successful fallback reads
-- Configurable **Left / Right** panel position
-- Configurable **12–32 px** quota font size with a numeric stepper
-- Configurable **pool rotation** (`rotate-pools`) and **3 / 5 / 10 / 15 second** rotation interval; pauses automatically on hover or while the popup menu is open
-- Configurable **15 / 30 / 60 / 120 second** local refresh interval
-- Independent pause schedules for Codex and AGY
-- Manual **Refresh local data** action
-- Native GNOME/Adwaita preferences window
-- No telemetry, analytics, independent daemon, or Node runtime; the GJS child exits when the extension is disabled, and `sqlite3` is optional and used read-only for local response-log data
-
-## Why local Codex data?
-
-Recent Codex builds expose the freshest quota information in response headers that are also written into Codex's local `logs_*.sqlite` database. Older/session-level snapshots are still available in JSONL transcripts. The extension uses both without creating its own network request.
-
-```text
-~/.codex/logs_*.sqlite ── read-only sqlite3 ──┐
-                                             ├─ quota-pool parser ── GNOME top bar
-~/.codex/sessions/**/*.jsonl ─ GJS child + append cache ┘
-```
-
-That means the extension does not need to reuse your Codex login session, refresh OAuth tokens, or poll a private backend endpoint.
-
-| Approach | Codex Local Status Bar |
-| --- | --- |
-| Reads local response-log headers | ✅ |
-| Reads local session snapshots | ✅ fallback |
-| Reads `auth.json` | ❌ |
-| OAuth/token refresh | ❌ |
-| OpenAI backend polling | ❌ |
-| Third-party server | ❌ |
-| Telemetry | ❌ |
-
-Codex values change after the client persists newer quota information. The local response log is usually fresher than session JSONL, but the Codex App UI can still be slightly ahead when it has in-memory/background state that has not yet been persisted. The popup shows each pool's update age so that lag is visible rather than hidden.
-
-## Optional AGY quota
-
-After installing the extension, merge the following block into `~/.gemini/antigravity-cli/settings.json` and start `agy` normally. The path works for a per-user GNOME extension installation. If you already use a custom status line, pass the same stdin JSON to both scripts. [Antigravity status line documentation](https://antigravity.google/docs/cli/statusline/)
-
-```json
-{
-  "statusLine": {
-    "type": "command",
-    "command": "gjs -m \"${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/codex-local-status-bar@vdeng-ai.github.io/lib/agy-statusline.js\"",
-    "stack_with_default": true
-  }
-}
-```
-
-The exporter writes quota data to `${XDG_CACHE_HOME:-$HOME/.cache}/codex-local-status-bar/agy-quota.json`. The extension reads this file at most once every 15 minutes automatically. It keeps displaying the last snapshot after you close `agy` and marks values pending an update after their reset time.
-
-To disable capture, remove the exporter from `statusLine`. To hide the previous snapshot, delete the cache file and use **Refresh local data**.
-
-## Interface
-
-### Top bar
-
-When a single pool is present:
-
-```text
-[icon] 5h 88% / 7d 83%
-```
-
-When multiple pools are present and **Rotate quota pools** is enabled (default), the top bar shows one pool at a time with a compact page indicator (`1/2`, `2/2`) and pauses rotation while hovered or while the popup menu is open:
-
-```text
-[icon] Codex 5h 88% / 7d 83% 1/2
-```
-
-When **Rotate quota pools** is turned off, all pools are shown side by side:
-
-```text
-[icon] 5h 88% / 7d 83% | Reserve 7d 100%
-```
-
-Remaining quota is color coded:
-
-- green: 70–100%
-- yellow: 30–69%
-- red: below 30%
-
-### Popup
-
-Click the indicator to see:
-
-- each detected quota pool separately, prefixed with its Codex (OpenAI) or Antigravity (AGY) icon in the popup header (redundant `AGY ` text prefix is omitted in popup titles while preserved in the top bar)
-- every pool's window percentages and reset times
-- age of each pool's newest local snapshot
-- whether the value came from the local response log or session fallback
-- current local refresh interval
-- **Refresh local data**
-- **Settings…**
-
-### Preferences
-
-Settings are applied live:
-
-- **Panel position:** Left / Right
-- **Font size:** 12–32 px, adjusted with a numeric stepper
-- **Rotate quota pools:** Enabled / Disabled (when disabled, shows all pools side by side separated by `|`)
-- **Rotation interval:** 3 / 5 / 10 / 15 seconds (active when pool rotation is enabled)
-- **Codex refresh interval:** 15 / 30 / 60 / 120 seconds
-- **Pause automatic refresh:** separate switches and `From` / `Until` times for Codex and AGY. Both default to **22:00–08:30** in the GNOME local time zone. Enter times in `HH:MM` format. The start is inclusive, the end is exclusive, and matching times define an empty pause. **Refresh local data** works during either pause.
-
-Default values are Right, 14 px, Rotate quota pools enabled, 5 seconds rotation interval, and 30 seconds refresh interval.
+- **Separate quota pools.** See Codex, GPT Reserve, and optional Antigravity quota separately. Rotate them in one spot or show them side by side.
+- **Reset times at a click.** The popup shows the remaining percentage, next reset, and age of each local snapshot.
+- **Low-overhead refreshes.** A GJS worker parses new session entries incrementally, and refreshes reuse the existing GNOME panel and menu elements. Set a daily pause schedule or refresh on demand.
 
 ## Requirements
 
@@ -161,10 +41,9 @@ find ~/.codex/sessions -type f -name '*.jsonl' | head
 
 ### GitHub Release
 
-Download the latest `*.shell-extension.zip` from [Releases](https://github.com/vdeng-ai/codex-local-status-bar/releases), then install it:
+Download `codex-local-status-bar@vdeng-ai.github.io.shell-extension.zip` from the [latest release](https://github.com/vdeng-ai/codex-local-status-bar/releases/latest). If you are upgrading, disable the installed extension first with `gnome-extensions disable codex-local-status-bar@vdeng-ai.github.io`.
 
 ```bash
-gnome-extensions disable codex-local-status-bar@vdeng-ai.github.io
 gnome-extensions install --force \
   codex-local-status-bar@vdeng-ai.github.io.shell-extension.zip
 ```
@@ -192,6 +71,91 @@ bash install.sh
 The installer stages and validates the package before disabling the old version, and leaves the extension disabled. Save your work, log out and back in, then run the enable command above. Disable/enable alone does not reliably reload cached JavaScript modules.
 
 > On GNOME 46+, this project intentionally recommends logging out/in instead of `Alt+F2 → r`. In-place Shell restarts can hang when several third-party extensions are loaded.
+
+If the indicator helps you keep track of your quota, give the project a **Star** on GitHub.
+
+## How local refresh works
+
+The extension reads quota fields that Codex has already saved in its local response logs or session history. It uses `~/.codex` by default and respects `$CODEX_HOME`. The optional Antigravity exporter saves quota fields supplied by the CLI status line to a local cache.
+
+```text
+~/.codex/logs_*.sqlite ── read-only sqlite3 ──┐
+                                             ├─ quota-pool parser ── GNOME top bar
+~/.codex/sessions/**/*.jsonl ─ GJS child + append cache ┘
+```
+
+Each quota window uses the newest locally saved value. Codex App can show an updated value before it writes the corresponding snapshot to disk. Check the snapshot age in the popup. [Security and privacy model](SECURITY.md)
+
+## Optional AGY quota
+
+After installing the extension, merge the following block into `~/.gemini/antigravity-cli/settings.json` and start `agy` normally. The path works for a per-user GNOME extension installation. If you already use a custom status line, pass the same stdin JSON to both scripts. [Antigravity status line documentation](https://antigravity.google/docs/cli/statusline/)
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "gjs -m \"${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/codex-local-status-bar@vdeng-ai.github.io/lib/agy-statusline.js\"",
+    "stack_with_default": true
+  }
+}
+```
+
+The exporter writes quota data to `${XDG_CACHE_HOME:-$HOME/.cache}/codex-local-status-bar/agy-quota.json`. The extension groups the 5-hour and weekly windows for each allowance into one pool, such as `AGY 3p` or `AGY Gemini`. Standalone buckets appear as separate pools.
+
+Automatic reads are at least 15 minutes apart. Click **Refresh local data** to request a read on demand. After you close `agy`, the extension keeps the last snapshot and marks expired values as waiting for an update.
+
+To disable capture, remove the exporter from `statusLine`. To hide the previous snapshot, delete the cache file and use **Refresh local data**.
+
+## Interface
+
+### Top bar
+
+When a single pool is present:
+
+```text
+[icon] 5h 88% / 7d 83%
+```
+
+With multiple pools, the top bar rotates every 5 seconds by default and shows a page indicator (`1/2`, `2/2`). Rotation pauses while you hover over the indicator or open the popup.
+
+```text
+[icon] Codex 5h 88% / 7d 83% 1/2
+```
+
+When **Rotate quota pools** is turned off, all pools are shown side by side:
+
+```text
+[icon] 5h 88% / 7d 83% | Reserve 7d 100%
+```
+
+Remaining quota is color coded:
+
+- green: 70–100%
+- yellow: 30–69%
+- red: below 30%
+
+### Popup
+
+Click the indicator to see:
+
+- each quota pool with its Codex or Antigravity source icon
+- remaining quota and reset time for each window
+- the age of each snapshot and its local source
+- **Refresh local data**
+- **Settings…**
+
+### Preferences
+
+Settings are applied live:
+
+- **Panel position:** Left / Right
+- **Font size:** 12–32 px, adjusted with a numeric stepper
+- **Rotate quota pools:** Enabled / Disabled (when disabled, shows all pools side by side separated by `|`)
+- **Rotation interval:** 3 / 5 / 10 / 15 seconds (active when pool rotation is enabled)
+- **Codex refresh interval:** 15 / 30 / 60 / 120 seconds
+- **Pause automatic refresh** is enabled by default for both Codex and AGY from **22:00 to 08:30** local time. Each has its own switch and `From` / `Until` times in `HH:MM` format. Automatic refresh resumes at `Until`. Setting both times to the same value allows automatic refresh all day. **Refresh local data** works during either pause.
+
+Default values are Right, 14 px, Rotate quota pools enabled, 5 seconds rotation interval, and 30 seconds refresh interval.
 
 ## Desktop stability
 
