@@ -40,6 +40,7 @@ INSERT INTO logs (ts, ts_nanos, feedback_log_body) VALUES (
 SQL
 
 export CODEX_HOME="$CODEX_DIR"
+export XDG_CACHE_HOME="$TMP/cache"
 export READER_URI="file://$ROOT/lib/usage-reader.js"
 
 gjs -c '

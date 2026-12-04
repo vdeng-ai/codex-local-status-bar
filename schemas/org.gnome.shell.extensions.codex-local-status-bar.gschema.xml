@@ -12,6 +12,13 @@
     <value nick="two-minutes" value="120"/>
   </enum>
 
+  <enum id="org.gnome.shell.extensions.codex-local-status-bar.RotationInterval">
+    <value nick="three-seconds" value="3"/>
+    <value nick="five-seconds" value="5"/>
+    <value nick="ten-seconds" value="10"/>
+    <value nick="fifteen-seconds" value="15"/>
+  </enum>
+
   <enum id="org.gnome.shell.extensions.codex-local-status-bar.FontSize">
     <value nick="twelve" value="12"/>
     <value nick="thirteen" value="13"/>
@@ -84,6 +91,18 @@
       <default>'fourteen'</default>
       <summary>Top-bar font size</summary>
       <description>Font size in pixels for the quota text shown in the GNOME top bar.</description>
+    </key>
+
+    <key name="rotate-pools" type="b">
+      <default>true</default>
+      <summary>Rotate quota pools in top bar</summary>
+      <description>Rotate quota pools one at a time in the top bar when multiple pools are present; when disabled, display all pools side by side.</description>
+    </key>
+
+    <key name="rotation-interval" enum="org.gnome.shell.extensions.codex-local-status-bar.RotationInterval">
+      <default>'five-seconds'</default>
+      <summary>Pool rotation interval</summary>
+      <description>Seconds between automatic quota pool transitions in the top bar.</description>
     </key>
   </schema>
 </schemalist>

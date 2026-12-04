@@ -11,7 +11,9 @@ STATUS=1
 
 cleanup() {
   if [[ $STATUS -eq 0 ]]; then
-    rm -rf "$TMP"
+    fusermount3 -u "$TMP/runtime/gvfs" 2>/dev/null || fusermount -u "$TMP/runtime/gvfs" 2>/dev/null || true
+    fusermount3 -u "$TMP/runtime/doc" 2>/dev/null || fusermount -u "$TMP/runtime/doc" 2>/dev/null || true
+    rm -rf "$TMP" 2>/dev/null || true
   else
     echo "Retained smoke-test diagnostics: $TMP" >&2
   fi
@@ -34,6 +36,15 @@ import pathlib
 import sys
 path = pathlib.Path(sys.argv[1])
 source = path.read_text()
+source = source.replace('    this._syncPanelLabels(panel, reserveCount);', """    this._syncPanelLabels(panel, reserveCount);
+    const smokePanelText = this._usageBox.get_children()
+      .filter(child => child.visible)
+      .map(child => child.text)
+      .join(' ');
+    if (this._smokeLastPanel !== smokePanelText) {
+      this._smokeLastPanel = smokePanelText;
+      console.log(`Codex smoke panel: ${smokePanelText}`);
+    }""")
 source = source.replace('      this._renderPools(usage);', """      this._renderPools(usage);
       if (!this._smokeReuseChecked) {
         const panel = [...this._panelLabels];
@@ -48,8 +59,7 @@ source = source.replace('      this._renderPools(usage);', """      this._render
         }
         this._smokeReuseChecked = true;
         console.log('Codex smoke reuse: PASS (200 refreshes)');
-      }
-      console.log(`Codex smoke panel: ${this._usageBox.get_children().map(child => child.text).join(' ')}`);""")
+      }""")
 path.write_text(source)
 PYCODE
 cp "$ROOT/lib/"*.js "$DEST/lib/"
@@ -159,10 +169,14 @@ dbus-run-session bash -c '
   gsettings set "$SCHEMA_ID" panel-position "'\''left'\''"
   gsettings set "$SCHEMA_ID" refresh-interval "'\''fifteen-seconds'\''"
   gsettings set "$SCHEMA_ID" font-size "'\''twelve'\''"
+  gsettings set "$SCHEMA_ID" rotate-pools false
+  gsettings set "$SCHEMA_ID" rotation-interval "'\''three-seconds'\''"
   sleep 1
   gsettings set "$SCHEMA_ID" panel-position "'\''right'\''"
   gsettings set "$SCHEMA_ID" refresh-interval "'\''two-minutes'\''"
   gsettings set "$SCHEMA_ID" font-size "'\''thirty-two'\''"
+  gsettings set "$SCHEMA_ID" rotate-pools true
+  gsettings set "$SCHEMA_ID" rotation-interval "'\''fifteen-seconds'\''"
   sleep 1
 
   INFO_AFTER="$(timeout 3s gnome-extensions info "$UUID" 2>/dev/null || true)"
@@ -170,6 +184,8 @@ dbus-run-session bash -c '
   printf "panel-position=%s\n" "$(gsettings get "$SCHEMA_ID" panel-position)"
   printf "refresh-interval=%s\n" "$(gsettings get "$SCHEMA_ID" refresh-interval)"
   printf "font-size=%s\n" "$(gsettings get "$SCHEMA_ID" font-size)"
+  printf "rotate-pools=%s\n" "$(gsettings get "$SCHEMA_ID" rotate-pools)"
+  printf "rotation-interval=%s\n" "$(gsettings get "$SCHEMA_ID" rotation-interval)"
 
   if ! printf "%s\n" "$INFO_AFTER" | grep -q "State: ACTIVE"; then
     echo "Extension stopped being ACTIVE after live settings changes" >&2
@@ -178,6 +194,52 @@ dbus-run-session bash -c '
     wait "$SHELL_PID" 2>/dev/null || true
     exit 1
   fi
+
+  echo "--- MULTI-POOL ROTATION ---"
+  mkdir -p "$XDG_CACHE_HOME/codex-local-status-bar"
+  cat >"$XDG_CACHE_HOME/codex-local-status-bar/agy-quota.json" <<'EOF'
+{"observedAtMs":1760000000000,"buckets":[{"id":"gemini-weekly","remainingPercent":72.5,"resetsAtMs":null},{"id":"credits","remainingAmount":12,"resetsAtMs":null}]}
+EOF
+  gsettings set "$SCHEMA_ID" rotate-pools true
+  gsettings set "$SCHEMA_ID" rotation-interval "'\''three-seconds'\''"
+  gnome-extensions disable "$UUID"
+  sleep 1
+  gnome-extensions enable "$UUID"
+
+  ROTATION_PASS=0
+  for _ in $(seq 1 12); do
+    sleep 1
+    if grep -Fq "Codex smoke panel: Codex 5h 75% / 7d 60% 1/3" "$LOG" &&
+        grep -Fq "Codex smoke panel: AGY Credits 12 2/3" "$LOG"; then
+      ROTATION_PASS=1
+      break
+    fi
+  done
+  if [ "$ROTATION_PASS" -ne 1 ]; then
+    echo "Timed multi-pool rotation did not advance in GNOME Shell" >&2
+    grep -F "Codex smoke panel:" "$LOG" || true
+    tail -120 "$LOG"
+    exit 1
+  fi
+
+  gsettings set "$SCHEMA_ID" rotate-pools false
+  SIDE_BY_SIDE_PASS=0
+  for _ in $(seq 1 5); do
+    sleep 1
+    if grep -Fq "Codex smoke panel: 5h 75% / 7d 60% | AGY Credits 12 | AGY Gemini Weekly 73%" "$LOG"; then
+      SIDE_BY_SIDE_PASS=1
+      break
+    fi
+  done
+  if [ "$SIDE_BY_SIDE_PASS" -ne 1 ]; then
+    echo "Toggling rotate-pools=false did not restore side-by-side rendering" >&2
+    grep -F "Codex smoke panel:" "$LOG" || true
+    tail -120 "$LOG"
+    exit 1
+  fi
+  gsettings set "$SCHEMA_ID" rotate-pools true
+  gsettings set "$SCHEMA_ID" rotation-interval "'\''five-seconds'\''"
+  echo "Multi-pool rotation and side-by-side toggle: PASS"
 
   echo "--- DISABLE/ENABLE LIFECYCLE ---"
   for _ in $(seq 1 3); do

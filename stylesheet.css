@@ -21,7 +21,8 @@
 .codex-local-separator,
 .codex-local-muted,
 .codex-local-pool-name,
-.codex-local-pool-divider {
+.codex-local-pool-divider,
+.codex-local-pool-page {
   color: rgba(205, 214, 244, 0.55);
 }
 

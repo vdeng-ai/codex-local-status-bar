@@ -7,6 +7,8 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 const PANEL_POSITION_LABELS = ['Left', 'Right'];
 const REFRESH_INTERVALS = [15, 30, 60, 120];
 const REFRESH_INTERVAL_LABELS = ['15 seconds', '30 seconds', '60 seconds', '120 seconds'];
+const ROTATION_INTERVALS = [3, 5, 10, 15];
+const ROTATION_INTERVAL_LABELS = ['3 seconds', '5 seconds', '10 seconds', '15 seconds'];
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 32;
 
@@ -85,8 +87,52 @@ export default class CodexLocalStatusBarPreferences extends ExtensionPreferences
       this._settings.set_enum('font-size', Math.round(row.value));
     });
 
+    const rotatePoolsRow = new Adw.SwitchRow({
+      title: 'Rotate quota pools',
+      subtitle: 'Show one quota group at a time when multiple pools exist.',
+    });
+    this._settings.bind(
+      'rotate-pools',
+      rotatePoolsRow,
+      'active',
+      Gio.SettingsBindFlags.DEFAULT
+    );
+
+    const currentRotation = this._settings.get_enum('rotation-interval');
+    const currentRotationIndex = Math.max(0, ROTATION_INTERVALS.indexOf(currentRotation));
+    const rotationIntervalRow = new Adw.ComboRow({
+      title: 'Rotation interval',
+      model: Gtk.StringList.new(ROTATION_INTERVAL_LABELS),
+      selected: currentRotationIndex,
+    });
+    this._settings.bind(
+      'rotate-pools',
+      rotationIntervalRow,
+      'sensitive',
+      Gio.SettingsBindFlags.GET
+    );
+
+    rotationIntervalRow.connect('notify::selected', row => {
+      const seconds = ROTATION_INTERVALS[row.selected] ?? 5;
+      if (this._settings.get_enum('rotation-interval') !== seconds)
+        this._settings.set_enum('rotation-interval', seconds);
+    });
+
+    const rotationSignalId = this._settings.connect('changed::rotation-interval', () => {
+      const seconds = this._settings.get_enum('rotation-interval');
+      const index = Math.max(0, ROTATION_INTERVALS.indexOf(seconds));
+      if (rotationIntervalRow.selected !== index)
+        rotationIntervalRow.selected = index;
+    });
+    window.connect('close-request', () => {
+      this._settings?.disconnect(rotationSignalId);
+      return false;
+    });
+
     appearanceGroup.add(positionRow);
     appearanceGroup.add(fontSizeRow);
+    appearanceGroup.add(rotatePoolsRow);
+    appearanceGroup.add(rotationIntervalRow);
     page.add(appearanceGroup);
 
     const updateGroup = new Adw.PreferencesGroup({

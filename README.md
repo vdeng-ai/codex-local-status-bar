@@ -13,16 +13,16 @@
 [![GitHub Release](https://img.shields.io/github/v/release/vdeng-ai/codex-local-status-bar?display_name=tag)](https://github.com/vdeng-ai/codex-local-status-bar/releases)
 
 ```text
-[Quota mark]  5h 88% / 7d 83% | Reserve 7d 100%
+[Quota mark]  Codex 5h 88% / 7d 83% 1/2
 ```
 
 Codex Local Status Bar is designed for people who use the Codex CLI or Codex desktop tooling on GNOME and want a small, always-visible quota indicator without another account integration or background API client.
 
-It keeps independent allowance pools separate. The normal Codex pool and GPT/Luna Reserve (`base_model_inference` / `gpt-reserve`) can be displayed side by side instead of overwriting one another.
+It keeps independent allowance pools separate. When multiple pools are detected (such as Codex and GPT/Luna Reserve), the top bar rotates through one group at a time by default—pausing while hovered or when the popup menu is open—or can display all pools side by side.
 
 ## Highlights
 
-- **Multiple independent quota pools** in the GNOME top bar
+- **Multiple independent quota pools** in the GNOME top bar (rotates one group at a time when multiple pools exist, or displays them side by side)
 - Shows **remaining percentage**, reset time, and freshness of each local snapshot
 - Prefers Codex response headers already recorded in `~/.codex/logs_*.sqlite`
 - Falls back to `~/.codex/sessions/**/*.jsonl` (or `$CODEX_HOME/sessions`)
@@ -36,6 +36,7 @@ It keeps independent allowance pools separate. The normal Codex pool and GPT/Lun
 - Popup distinguishes unavailable snapshots, source failures, and successful fallback reads
 - Configurable **Left / Right** panel position
 - Configurable **12–32 px** quota font size with a numeric stepper
+- Configurable **pool rotation** (`rotate-pools`) and **3 / 5 / 10 / 15 second** rotation interval; pauses automatically on hover or while the popup menu is open
 - Configurable **15 / 30 / 60 / 120 second** local refresh interval
 - Independent pause schedules for Codex and AGY
 - Manual **Refresh local data** action
@@ -88,6 +89,20 @@ To disable capture, remove the exporter from `statusLine`. To hide the previous 
 
 ### Top bar
 
+When a single pool is present:
+
+```text
+[icon] 5h 88% / 7d 83%
+```
+
+When multiple pools are present and **Rotate quota pools** is enabled (default), the top bar shows one pool at a time with a compact page indicator (`1/2`, `2/2`) and pauses rotation while hovered or while the popup menu is open:
+
+```text
+[icon] Codex 5h 88% / 7d 83% 1/2
+```
+
+When **Rotate quota pools** is turned off, all pools are shown side by side:
+
 ```text
 [icon] 5h 88% / 7d 83% | Reserve 7d 100%
 ```
@@ -116,10 +131,12 @@ Settings are applied live:
 
 - **Panel position:** Left / Right
 - **Font size:** 12–32 px, adjusted with a numeric stepper
+- **Rotate quota pools:** Enabled / Disabled (when disabled, shows all pools side by side separated by `|`)
+- **Rotation interval:** 3 / 5 / 10 / 15 seconds (active when pool rotation is enabled)
 - **Codex refresh interval:** 15 / 30 / 60 / 120 seconds
 - **Pause automatic refresh:** separate switches and `From` / `Until` times for Codex and AGY. Both default to **22:00–08:30** in the GNOME local time zone. Enter times in `HH:MM` format. The start is inclusive, the end is exclusive, and matching times define an empty pause. **Refresh local data** works during either pause.
 
-Default values are Right, 14 px, and 30 seconds.
+Default values are Right, 14 px, Rotate quota pools enabled, 5 seconds rotation interval, and 30 seconds refresh interval.
 
 ## Requirements
 

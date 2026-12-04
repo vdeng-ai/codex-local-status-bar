@@ -13,9 +13,11 @@ import {isLimitExpired} from './lib/rate-limits.js';
 import {isAutoRefreshPaused} from './lib/refresh-schedule.js';
 
 const DEFAULT_REFRESH_SECONDS = 30;
+const DEFAULT_ROTATION_SECONDS = 5;
 const DEFAULT_FONT_SIZE = 14;
 const AGY_REFRESH_INTERVAL_US = 15 * 60 * 1_000_000;
 const REFRESH_INTERVALS = new Set([15, 30, 60, 120]);
+const ROTATION_INTERVALS = new Set([3, 5, 10, 15]);
 const PANEL_BOXES = ['left', 'right'];
 // Keep actor counts and local-data labels bounded even if a log is malformed.
 const MAX_VISIBLE_POOLS = 8;
@@ -116,12 +118,41 @@ function popupWindowText(limit) {
   return `${prefix}${remainingText(limit)} left · ${formatReset(limit.resetsAtMs)}`;
 }
 
-function panelPoolName(pool) {
+function panelPoolName(pool, showCodexName = false) {
   if (pool.id === 'codex')
-    return null;
+    return showCodexName ? 'Codex' : null;
   if (pool.name === 'GPT Reserve')
     return 'Reserve';
   return pool.name;
+}
+
+function poolLabelCount(pool, showCodexName) {
+  const nameCount = panelPoolName(pool, showCodexName) ? 1 : 0;
+  const windowCount = Math.min(pool.windows?.length ?? 0, MAX_VISIBLE_WINDOWS);
+  const windowLabelCount = windowCount > 0 ? windowCount * 2 - 1 : 0;
+  return nameCount + windowLabelCount;
+}
+
+function appendPoolPanelItems(panel, pool, showCodexName) {
+  const poolName = panelPoolName(pool, showCodexName);
+  if (poolName) {
+    panel.push({
+      text: poolName.slice(0, MAX_LABEL_CHARS),
+      styleClass: 'codex-local-pool-name',
+    });
+  }
+
+  const windows = (pool.windows ?? []).slice(0, MAX_VISIBLE_WINDOWS);
+  windows.forEach((limit, windowIndex) => {
+    if (windowIndex > 0)
+      panel.push({text: '/', styleClass: 'codex-local-separator'});
+    const visibleLimit = isLimitExpired(limit) ? null : limit;
+    const prefix = limit.sourceKind === 'agy-statusline' ? '' : `${windowText(limit)} `;
+    panel.push({
+      text: `${prefix}${remainingText(visibleLimit)}`,
+      styleClass: `codex-local-window ${levelClass(visibleLimit)}`,
+    });
+  });
 }
 
 function iconStyleForFile(extensionPath, iconBasename) {
@@ -134,17 +165,27 @@ export default class CodexLocalStatusBarExtension extends Extension {
     this._settings = this.getSettings();
     this._cancellable = new Gio.Cancellable();
     this._timerId = 0;
+    this._rotationTimerId = 0;
     this._refreshInFlight = false;
     this._refreshQueued = false;
     this._lastAgyReadUs = -Infinity;
     this._settingsSignalIds = [];
+    this._indicatorSignalIds = [];
+    this._menuSignalIds = [];
+    this._isHovered = false;
+    this._isMenuOpen = false;
+    this._activePoolId = null;
+    this._activePoolIndex = 0;
+    this._renderedPools = [];
     this._lastUsage = null;
     this._lastReadError = null;
 
     this._settingsSignalIds.push(
       this._settings.connect('changed::panel-position', () => this._rebuildIndicator()),
       this._settings.connect('changed::refresh-interval', () => this._onRefreshIntervalChanged()),
-      this._settings.connect('changed::font-size', () => this._applyFontSize())
+      this._settings.connect('changed::font-size', () => this._applyFontSize()),
+      this._settings.connect('changed::rotate-pools', () => this._onRotatePoolsChanged()),
+      this._settings.connect('changed::rotation-interval', () => this._onRotationIntervalChanged())
     );
 
     this._buildIndicator();
@@ -154,6 +195,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
 
   disable() {
     this._stopTimer();
+    this._stopRotationTimer();
     this._cancellable?.cancel();
     this._reader?.destroy();
 
@@ -170,6 +212,9 @@ export default class CodexLocalStatusBarExtension extends Extension {
     this._cancellable = null;
     this._refreshInFlight = false;
     this._refreshQueued = false;
+    this._activePoolId = null;
+    this._activePoolIndex = 0;
+    this._renderedPools = [];
     this._lastUsage = null;
     this._lastReadError = null;
   }
@@ -233,13 +278,48 @@ export default class CodexLocalStatusBarExtension extends Extension {
       this._panelBox()
     );
 
+    this._indicatorSignalIds = [
+      this._indicator.connect('enter-event', () => {
+        this._isHovered = true;
+        this._syncRotationTimer();
+        return Clutter.EVENT_PROPAGATE;
+      }),
+      this._indicator.connect('leave-event', (_actor, event) => {
+        const related = event?.get_related?.();
+        if (related && this._indicator?.contains?.(related))
+          return Clutter.EVENT_PROPAGATE;
+        this._isHovered = false;
+        this._syncRotationTimer();
+        return Clutter.EVENT_PROPAGATE;
+      }),
+    ];
+    this._menuSignalIds = [
+      this._indicator.menu.connect('open-state-changed', (_menu, isOpen) => {
+        this._isMenuOpen = Boolean(isOpen);
+        this._syncRotationTimer();
+      }),
+    ];
+
     this._renderPools(this._lastUsage);
   }
 
   _destroyIndicator() {
+    this._stopRotationTimer();
+    this._isHovered = false;
+    this._isMenuOpen = false;
+    this._renderedPools = [];
+
     const indicator = this._indicator;
     if (!indicator)
       return;
+
+    for (const signalId of this._indicatorSignalIds ?? [])
+      indicator.disconnect?.(signalId);
+    this._indicatorSignalIds = [];
+
+    for (const signalId of this._menuSignalIds ?? [])
+      indicator.menu?.disconnect?.(signalId);
+    this._menuSignalIds = [];
 
     indicator.destroy();
     if (Main.panel.statusArea[this.uuid] === indicator)
@@ -273,6 +353,15 @@ export default class CodexLocalStatusBarExtension extends Extension {
     return REFRESH_INTERVALS.has(selected) ? selected : DEFAULT_REFRESH_SECONDS;
   }
 
+  _rotatePools() {
+    return this._settings?.get_boolean('rotate-pools') ?? true;
+  }
+
+  _rotationSeconds() {
+    const selected = this._settings?.get_enum('rotation-interval') ?? DEFAULT_ROTATION_SECONDS;
+    return ROTATION_INTERVALS.has(selected) ? selected : DEFAULT_ROTATION_SECONDS;
+  }
+
   _fontSize() {
     const selected = this._settings?.get_enum('font-size') ?? DEFAULT_FONT_SIZE;
     return selected >= 12 && selected <= 32 ? selected : DEFAULT_FONT_SIZE;
@@ -284,29 +373,52 @@ export default class CodexLocalStatusBarExtension extends Extension {
       child.set_style?.(style);
   }
 
-  _syncPanelLabels(items) {
-    // Ordinary refreshes change properties only. Never destroy/recreate the
-    // entire actor tree on a timer: these wrappers share Shell's GC heap.
-    for (let i = 0; i < items.length; i++) {
-      const {text, styleClass} = items[i];
+  _syncPanelLabels(items, reserveCount = items.length) {
+    // Ordinary refreshes and rotation ticks update properties only. Never
+    // destroy/recreate actors on a timer: these wrappers share Shell's GC heap.
+    const totalSlots = Math.max(items.length, reserveCount);
+    const fontStyle = `font-size: ${this._fontSize()}px;`;
+    for (let i = 0; i < totalSlots; i++) {
       let label = this._panelLabels[i];
-      if (!label) {
-        label = new St.Label({
-          text,
-          y_align: Clutter.ActorAlign.CENTER,
-          style_class: styleClass,
-        });
-        label.set_style(`font-size: ${this._fontSize()}px;`);
-        this._usageBox.add_child(label);
-        this._panelLabels.push(label);
+      if (i < items.length) {
+        const {text, styleClass} = items[i];
+        if (!label) {
+          label = new St.Label({
+            text,
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: styleClass,
+          });
+          label.set_style(fontStyle);
+          this._usageBox.add_child(label);
+          this._panelLabels.push(label);
+        } else {
+          setLabelText(label, text);
+          if (label.style_class !== styleClass)
+            label.set_style_class_name(styleClass);
+          if (!label.visible)
+            label.show();
+        }
       } else {
-        setLabelText(label, text);
-        if (label.style_class !== styleClass)
-          label.set_style_class_name(styleClass);
+        if (!label) {
+          label = new St.Label({
+            text: '',
+            y_align: Clutter.ActorAlign.CENTER,
+            style_class: 'codex-local-window',
+          });
+          label.set_style(fontStyle);
+          label.hide();
+          this._usageBox.add_child(label);
+          this._panelLabels.push(label);
+        } else if (label.visible) {
+          label.hide();
+        }
       }
     }
-    while (this._panelLabels.length > items.length)
-      this._panelLabels.pop().destroy();
+    for (let i = totalSlots; i < this._panelLabels.length; i++) {
+      const label = this._panelLabels[i];
+      if (label.visible)
+        label.hide();
+    }
   }
 
   _syncMenuRows(items) {
@@ -340,42 +452,71 @@ export default class CodexLocalStatusBarExtension extends Extension {
       this._menuRows.pop().row.destroy();
   }
 
+  _resolveActivePoolIndex(pools) {
+    if (pools.length === 0) {
+      this._activePoolId = null;
+      this._activePoolIndex = 0;
+      return 0;
+    }
+
+    let index = -1;
+    if (this._activePoolId !== null && this._activePoolId !== undefined)
+      index = pools.findIndex(pool => pool.id === this._activePoolId);
+
+    if (index < 0)
+      index = Math.max(0, Math.min(this._activePoolIndex ?? 0, pools.length - 1));
+
+    this._activePoolIndex = index;
+    this._activePoolId = pools[index].id ?? null;
+    return index;
+  }
+
+  _renderPanelPools(pools) {
+    if (!this._usageBox)
+      return;
+
+    const panel = [];
+    let reserveCount = 0;
+    if (pools.length === 0) {
+      this._activePoolId = null;
+      this._activePoolIndex = 0;
+      panel.push({text: '5h -- / 7d --', styleClass: 'codex-local-window codex-local-unknown'});
+    } else if (pools.length > 1 && this._rotatePools()) {
+      const activeIndex = this._resolveActivePoolIndex(pools);
+      appendPoolPanelItems(panel, pools[activeIndex], true);
+      panel.push({
+        text: `${activeIndex + 1}/${pools.length}`,
+        styleClass: 'codex-local-pool-page',
+      });
+      for (const pool of pools)
+        reserveCount = Math.max(reserveCount, poolLabelCount(pool, true) + 1);
+    } else {
+      if (pools.length === 1) {
+        this._activePoolId = pools[0].id ?? null;
+        this._activePoolIndex = 0;
+      }
+      pools.forEach((pool, poolIndex) => {
+        if (poolIndex > 0)
+          panel.push({text: '|', styleClass: 'codex-local-pool-divider'});
+        appendPoolPanelItems(panel, pool, false);
+      });
+    }
+
+    this._syncPanelLabels(panel, reserveCount);
+  }
+
   _renderPools(usage) {
     if (!this._usageBox || !this._poolSection)
       return;
 
-    const panel = [];
     const menu = [];
     const pools = (usage?.pools ?? []).slice(0, MAX_VISIBLE_POOLS);
-    if (pools.length === 0) {
-      panel.push({text: '5h -- / 7d --', styleClass: 'codex-local-window codex-local-unknown'});
+    this._renderedPools = pools;
+    if (pools.length === 0)
       menu.push({text: 'No local quota snapshot found yet'});
-    }
 
     pools.forEach((pool, poolIndex) => {
-      if (poolIndex > 0)
-        panel.push({text: '|', styleClass: 'codex-local-pool-divider'});
-
-      const poolName = panelPoolName(pool);
-      if (poolName) {
-        panel.push({
-          text: poolName.slice(0, MAX_LABEL_CHARS),
-          styleClass: 'codex-local-pool-name',
-        });
-      }
-
       const windows = (pool.windows ?? []).slice(0, MAX_VISIBLE_WINDOWS);
-      windows.forEach((limit, windowIndex) => {
-        if (windowIndex > 0)
-          panel.push({text: '/', styleClass: 'codex-local-separator'});
-        const visibleLimit = isLimitExpired(limit) ? null : limit;
-        const prefix = limit.sourceKind === 'agy-statusline' ? '' : `${windowText(limit)} `;
-        panel.push({
-          text: `${prefix}${remainingText(visibleLimit)}`,
-          styleClass: `codex-local-window ${levelClass(visibleLimit)}`,
-        });
-      });
-
       menu.push({text: pool.name.slice(0, MAX_LABEL_CHARS), styleClass: 'codex-local-pool-title'});
       for (const limit of windows) {
         menu.push({text: popupWindowText(limit)});
@@ -394,8 +535,75 @@ export default class CodexLocalStatusBarExtension extends Extension {
         menu.push({separator: true});
     });
 
-    this._syncPanelLabels(panel);
+    this._renderPanelPools(pools);
     this._syncMenuRows(menu);
+    this._syncRotationTimer(pools.length);
+  }
+
+  _shouldRotate(poolCount = this._renderedPools?.length ?? 0) {
+    return Boolean(
+      this._indicator &&
+      this._rotatePools() &&
+      poolCount > 1 &&
+      !this._isHovered &&
+      !this._isMenuOpen
+    );
+  }
+
+  _syncRotationTimer(poolCount = this._renderedPools?.length ?? 0) {
+    if (!this._shouldRotate(poolCount)) {
+      this._stopRotationTimer();
+      return;
+    }
+
+    if (this._rotationTimerId)
+      return;
+
+    this._rotationTimerId = GLib.timeout_add_seconds(
+      GLib.PRIORITY_DEFAULT,
+      this._rotationSeconds(),
+      () => {
+        this._advancePoolRotation();
+        return GLib.SOURCE_CONTINUE;
+      }
+    );
+  }
+
+  _stopRotationTimer() {
+    if (!this._rotationTimerId)
+      return;
+
+    GLib.Source.remove(this._rotationTimerId);
+    this._rotationTimerId = 0;
+  }
+
+  _advancePoolRotation() {
+    const pools = this._renderedPools ?? [];
+    if (!this._indicator || !this._usageBox || !this._rotatePools() || pools.length <= 1) {
+      this._stopRotationTimer();
+      return;
+    }
+
+    const currentIndex = this._resolveActivePoolIndex(pools);
+    const nextIndex = (currentIndex + 1) % pools.length;
+    this._activePoolIndex = nextIndex;
+    this._activePoolId = pools[nextIndex].id ?? null;
+    this._renderPanelPools(pools);
+  }
+
+  _onRotatePoolsChanged() {
+    if (!this._settings || !this._indicator)
+      return;
+
+    this._renderPools(this._lastUsage);
+  }
+
+  _onRotationIntervalChanged() {
+    if (!this._settings || !this._indicator)
+      return;
+
+    this._stopRotationTimer();
+    this._syncRotationTimer();
   }
 
   _startTimer() {
