@@ -2,12 +2,19 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## v0.4.0 — 2026-12-04
+
+### Added
+
+- rotate multiple quota groups one at a time in the top bar (`rotate-pools`, `rotation-interval` 3/5/10/15s), showing a `Codex` prefix and compact page indicator (`1/N`), pausing on hover or open popup menu, and pre-allocating hidden `St.Label` actors for zero-GC rotation ticks
+- add optional local Antigravity (AGY) status-line quota export and reader (`lib/agy-statusline.js`, `lib/agy-quota-reader.js`), grouping `5h` and `weekly` windows into single pools (`AGY 3p`, `AGY Gemini`) while keeping standalone buckets independent
+- add independent daily scheduled auto-refresh pause windows for Codex and AGY (`codex-pause-*`, `agy-pause-*`, defaulting to `22:00`–`08:30` local time)
+- show distinct Codex and AGY icons in the popup menu (`icons/codex.svg`, `icons/agy.svg`)
 
 ### Changed
 
-- replace the ChatGPT knot artwork with an independent terminal-brackets-and-quota-bars logo, with a single-color SVG for the 16px GNOME panel and a color SVG for project documentation
-- update source installation and GNOME smoke-test assets to use the new quota mark
+- replace the ChatGPT knot artwork with an independent dual-arc quota logo (`icons/quota-mark.svg`, `icons/logo.svg`, `icons/logo-dark.svg`, and `docs/branding/` assets)
+- update source installation, GitHub Release packaging, READMEs, unit tests, and headless GNOME smoke tests for AGY grouping, pool rotation, and the new icons
 
 ## v0.3.3 — 2026-10-26
 

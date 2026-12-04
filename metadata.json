@@ -1,7 +1,7 @@
 {
   "uuid": "codex-local-status-bar@vdeng-ai.github.io",
   "name": "Codex Local Status Bar",
-  "version-name": "0.3.3",
+  "version-name": "0.4.0",
   "description": "Shows Codex and optional Antigravity quota snapshots in the GNOME top bar.",
   "url": "https://github.com/vdeng-ai/codex-local-status-bar",
   "shell-version": ["46", "47", "48", "49", "50"],
