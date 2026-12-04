@@ -64,13 +64,16 @@ async function database(home, rows) {
   return path;
 }
 
-test('reads a quota-only AGY snapshot alongside Codex and keeps each result when its reads are paused', async t => {
+test('reads a quota-only AGY snapshot alongside Codex, groups 5h and weekly buckets, and keeps each result when its reads are paused', async t => {
   const home = await fixture(t);
   await writeFile(join(home, 'sessions', 'quota.jsonl'), event('2026-10-10T09:00:00Z'));
   const payload = JSON.stringify({
     cwd: '/private/workspace', email: 'developer@example.com',
     quota: {
+      '3p-weekly': {remaining_fraction: 0.66, reset_time: '2027-01-02T10:00:00Z'},
+      '3p-5h': {remaining_fraction: 1.0, reset_in_seconds: 18000},
       'gemini-weekly': {remaining_fraction: 0.725, reset_time: '2027-01-01T10:00:00Z'},
+      'gemini-5h': {remaining_fraction: 0.78, reset_in_seconds: 1200},
       credits: {remaining_amount: 20, reset_in_seconds: 300},
       disabled: {remaining_fraction: 0.5, disabled: true},
     },
@@ -91,10 +94,19 @@ test('reads a quota-only AGY snapshot alongside Codex and keeps each result when
     Gio.File.new_for_path(${JSON.stringify(join(home, 'sessions', 'quota.jsonl'))}).delete(null);
     probe.afterAgyOnly = (await reader.readLatest(null, {codex: false})).pools;
   `);
-  const gemini = usage.probe.pools.find(pool => pool.id === 'agy:gemini-weekly');
+  const thirdParty = usage.probe.pools.find(pool => pool.id === 'agy:3p');
+  const gemini = usage.probe.pools.find(pool => pool.id === 'agy:gemini');
   const credits = usage.probe.pools.find(pool => pool.id === 'agy:credits');
-  assert.equal(gemini.primary.remainingPercent, 72.5);
-  assert.equal(gemini.primary.resetsAtMs, Date.parse('2027-01-01T10:00:00Z'));
+  assert.equal(thirdParty.name, 'AGY 3p');
+  assert.deepEqual(thirdParty.windows.map(window => window.kind), ['fiveHour', 'weekly']);
+  assert.equal(thirdParty.primary.remainingPercent, 100);
+  assert.equal(thirdParty.secondary.remainingPercent, 66);
+  assert.equal(gemini.name, 'AGY Gemini');
+  assert.deepEqual(gemini.windows.map(window => window.kind), ['fiveHour', 'weekly']);
+  assert.equal(gemini.primary.remainingPercent, 78);
+  assert.equal(gemini.secondary.remainingPercent, 72.5);
+  assert.equal(gemini.secondary.resetsAtMs, Date.parse('2027-01-01T10:00:00Z'));
+  assert.equal(credits.primary.kind, null);
   assert.equal(credits.primary.remainingAmount, 20);
   assert.equal(credits.primary.resetsAtMs, credits.observedAtMs + 300_000);
   assert.deepEqual(usage.probe.afterCodexOnly, usage.probe.pools);

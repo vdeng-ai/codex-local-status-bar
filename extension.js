@@ -109,10 +109,14 @@ function windowText(limit) {
   return `${minutes}m`;
 }
 
+function showWindowPrefix(limit) {
+  return limit.sourceKind !== 'agy-statusline' || Boolean(limit.kind);
+}
+
 function popupWindowText(limit) {
   if (!limit)
     return '--: unavailable';
-  const prefix = limit.sourceKind === 'agy-statusline' ? '' : `${windowText(limit)}: `;
+  const prefix = showWindowPrefix(limit) ? `${windowText(limit)}: ` : '';
   if (isLimitExpired(limit))
     return `${prefix}reset passed · waiting for a newer local snapshot`;
   return `${prefix}${remainingText(limit)} left · ${formatReset(limit.resetsAtMs)}`;
@@ -147,7 +151,7 @@ function appendPoolPanelItems(panel, pool, showCodexName) {
     if (windowIndex > 0)
       panel.push({text: '/', styleClass: 'codex-local-separator'});
     const visibleLimit = isLimitExpired(limit) ? null : limit;
-    const prefix = limit.sourceKind === 'agy-statusline' ? '' : `${windowText(limit)} `;
+    const prefix = showWindowPrefix(limit) ? `${windowText(limit)} ` : '';
     panel.push({
       text: `${prefix}${remainingText(visibleLimit)}`,
       styleClass: `codex-local-window ${levelClass(visibleLimit)}`,

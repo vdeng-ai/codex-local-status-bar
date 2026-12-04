@@ -480,6 +480,21 @@ test('AGY shows percentage and amount buckets and marks expired amounts', async 
   // Single AGY pool preserves its unpaged display.
   extension._renderPools({pools: [percentage]});
   assert.deepEqual(visibleTexts(), ['AGY Gemini Weekly', '73%']);
+
+  // Grouped AGY 5h + weekly pool shows both window prefixes in panel and popup.
+  const groupedAgy = {
+    id: 'agy:gemini',
+    name: 'AGY Gemini',
+    observedAtMs: null,
+    windows: [
+      {sourceKind: 'agy-statusline', kind: 'fiveHour', remainingPercent: 78},
+      {sourceKind: 'agy-statusline', kind: 'weekly', remainingPercent: 41},
+    ],
+  };
+  extension._renderPools({pools: [groupedAgy]});
+  assert.deepEqual(visibleTexts(), ['AGY Gemini', '5h 78%', '/', '7d 41%']);
+  assert.match(extension._menuRows[1].row.label.text, /^5h: 78% left/);
+  assert.match(extension._menuRows[2].row.label.text, /^7d: 41% left/);
 });
 
 test('a read completing after disable/re-enable cannot touch the new UI or refresh state', async () => {

@@ -198,7 +198,7 @@ dbus-run-session bash -c '
   echo "--- MULTI-POOL ROTATION ---"
   mkdir -p "$XDG_CACHE_HOME/codex-local-status-bar"
   cat >"$XDG_CACHE_HOME/codex-local-status-bar/agy-quota.json" <<'EOF'
-{"observedAtMs":1760000000000,"buckets":[{"id":"gemini-weekly","remainingPercent":72.5,"resetsAtMs":null},{"id":"credits","remainingAmount":12,"resetsAtMs":null}]}
+{"observedAtMs":1760000000000,"buckets":[{"id":"3p-5h","remainingPercent":100,"resetsAtMs":null},{"id":"3p-weekly","remainingPercent":66.5,"resetsAtMs":null},{"id":"gemini-5h","remainingPercent":77.6,"resetsAtMs":null},{"id":"gemini-weekly","remainingPercent":40.6,"resetsAtMs":null}]}
 EOF
   gsettings set "$SCHEMA_ID" rotate-pools true
   gsettings set "$SCHEMA_ID" rotation-interval "'\''three-seconds'\''"
@@ -210,7 +210,8 @@ EOF
   for _ in $(seq 1 12); do
     sleep 1
     if grep -Fq "Codex smoke panel: Codex 5h 75% / 7d 60% 1/3" "$LOG" &&
-        grep -Fq "Codex smoke panel: AGY Credits 12 2/3" "$LOG"; then
+        grep -Fq "Codex smoke panel: AGY 3p 5h 100% / 7d 67% 2/3" "$LOG" &&
+        grep -Fq "Codex smoke panel: AGY Gemini 5h 78% / 7d 41% 3/3" "$LOG"; then
       ROTATION_PASS=1
       break
     fi
@@ -226,7 +227,7 @@ EOF
   SIDE_BY_SIDE_PASS=0
   for _ in $(seq 1 5); do
     sleep 1
-    if grep -Fq "Codex smoke panel: 5h 75% / 7d 60% | AGY Credits 12 | AGY Gemini Weekly 73%" "$LOG"; then
+    if grep -Fq "Codex smoke panel: 5h 75% / 7d 60% | AGY 3p 5h 100% / 7d 67% | AGY Gemini 5h 78% / 7d 41%" "$LOG"; then
       SIDE_BY_SIDE_PASS=1
       break
     fi
