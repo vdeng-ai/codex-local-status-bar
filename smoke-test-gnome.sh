@@ -52,8 +52,7 @@ source = source.replace('      this._renderPools(usage);', """      this._render
       console.log(`Codex smoke panel: ${this._usageBox.get_children().map(child => child.text).join(' ')}`);""")
 path.write_text(source)
 PYCODE
-cp "$ROOT/lib/rate-limits.js" "$ROOT/lib/session-reader.js" "$ROOT/lib/log-reader.js" "$ROOT/lib/usage-reader.js" "$DEST/lib/"
-cp "$ROOT/lib/session-worker-reader.js" "$ROOT/lib/session-worker.js" "$DEST/lib/"
+cp "$ROOT/lib/"*.js "$DEST/lib/"
 cp "$ROOT/icons/quota-mark.svg" "$DEST/icons/"
 cp "$ROOT/schemas/org.gnome.shell.extensions.codex-local-status-bar.gschema.xml" "$DEST/schemas/"
 glib-compile-schemas "$DEST/schemas"
@@ -117,6 +116,8 @@ dbus-run-session bash -c '
   gsettings set org.gnome.desktop.screensaver lock-enabled false
   gsettings set org.gnome.desktop.session idle-delay 0
   gsettings set org.gnome.desktop.lockdown disable-lock-screen true
+  gsettings set "$SCHEMA_ID" codex-pause-enabled false
+  gsettings set "$SCHEMA_ID" agy-pause-enabled false
 
   if [[ "${GNOME_SMOKE_HEADLESS:-0}" == 1 ]]; then
     gnome-shell --headless --wayland --wayland-display=codex-smoke --no-x11 --virtual-monitor 1280x720 >"$LOG" 2>&1 &

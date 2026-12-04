@@ -2,7 +2,7 @@
 
 # Codex Local Status Bar
 
-> 一个轻量的 GNOME Shell 扩展：在顶栏直接显示 Codex 的多个配额池，只读取 Codex 已经写入本机的数据。
+> 一个轻量的 GNOME Shell 扩展，在顶栏展示 Codex 和可选的 Antigravity（AGY）本地配额快照。
 
 [English](README.md)
 
@@ -26,7 +26,8 @@
 - 弹出菜单区分暂无数据、读取失败和成功回退
 - 顶栏位置可选 **Left / Right**
 - 字号可选 **12–32 px**，使用数字步进控件
-- 本地刷新间隔可选 **15 / 30 / 60 / 120 秒**
+- Codex 本地刷新间隔可选 **15 / 30 / 60 / 120 秒**
+- Codex 和 AGY 可以分别设置每日暂停时段
 - 支持手动刷新
 - GNOME 原生 Preferences 设置界面
 - 无 telemetry、analytics、独立后台 daemon；GJS 子进程随扩展结束，`sqlite3` 仅作为可选的只读本地日志读取工具
@@ -45,13 +46,32 @@
 
 因此不需要复用 Codex 登录态，也不需要自行刷新 OAuth token 或调用私有 backend API。
 
+## 启用 AGY 配额
+
+安装扩展后，把下面的配置合并到 `~/.gemini/antigravity-cli/settings.json`，然后正常启动 `agy`。示例路径适用于按用户安装的 GNOME 扩展。如果已有自定义状态栏命令，请把同一份 stdin JSON 同时传给两个脚本。 [Antigravity 状态栏文档](https://antigravity.google/docs/cli/statusline/)
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "gjs -m \"${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/codex-local-status-bar@vdeng-ai.github.io/lib/agy-statusline.js\"",
+    "stack_with_default": true
+  }
+}
+```
+
+脚本把额度写到 `${XDG_CACHE_HOME:-$HOME/.cache}/codex-local-status-bar/agy-quota.json`。扩展自动读取该文件的间隔至少为 15 分钟。关闭 `agy` 后，顶栏继续显示上次快照，已过重置时间的数值显示为待更新。
+
+要停用采集，从 `statusLine` 移除这个脚本。要隐藏旧快照，删除缓存文件并点击 **Refresh local data**。
+
 ## 设置
 
 默认配置：
 
 - 位置：Right
 - 字号：14 px
-- 刷新：30 秒
+- Codex 刷新间隔为 30 秒。
+- Codex 和 AGY 各有暂停开关及开始、结束时间。默认按 GNOME 本地时间每天 **22:00–08:30** 暂停。输入格式为 `HH:MM`，从开始时刻暂停，到结束时刻恢复。开始和结束相同则全天可自动刷新。暂停期间仍可点击 **Refresh local data** 手动读取。
 
 打开设置：
 
@@ -63,7 +83,7 @@ gnome-extensions prefs codex-local-status-bar@vdeng-ai.github.io
 
 - GNOME Shell 46–50
 - 主要测试环境：Ubuntu 24.04 / GNOME Shell 46
-- Codex CLI / Codex App 已经在本机写入本地 Codex 数据
+- 使用 Codex CLI / Codex App 可显示 Codex 额度。配置 Antigravity CLI 状态栏后可显示 AGY 额度。
 - 推荐安装 `sqlite3` 以读取更新更及时的 `logs_*.sqlite`；没有时会自动回退到 session JSONL
 
 检查：
@@ -127,7 +147,7 @@ codex-local-status-bar@vdeng.local
 codex-local-status-bar@vdeng-ai.github.io
 ```
 
-`install.sh` 会自动迁移旧 UUID。GSettings schema 没有变化，因此位置、字号、刷新间隔等设置可以继续保留。
+`install.sh` 会自动迁移旧 UUID。升级时会保留位置、字号和 Codex 刷新间隔设置。
 
 ## 开发与测试
 
@@ -168,7 +188,7 @@ State: ACTIVE
 
 详见 [SECURITY.md](SECURITY.md)。
 
-本扩展只展示 Codex 已经落盘的 quota metadata：优先读取本地 response-log headers，session JSONL 作为 fallback。不会把 prompt、模型输出、tool call、cookie 或凭据显示到 UI，也不会自己请求 OpenAI。
+扩展读取 Codex 本地日志中的配额和可选的 AGY 配额快照。AGY 脚本只保存官方 CLI 状态栏提供的配额字段，扩展和脚本的读写均在本机完成。
 
 ## 致谢
 

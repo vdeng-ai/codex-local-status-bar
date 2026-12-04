@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "check": "node --check extension.js && node --check prefs.js && node --check lib/rate-limits.js && node --check lib/session-reader.js && node --check lib/session-worker-reader.js && node --check lib/session-worker.js && node --check lib/log-reader.js && node --check lib/usage-reader.js && glib-compile-schemas --strict --dry-run schemas",
+    "check": "node --check extension.js && node --check prefs.js && node --check lib/rate-limits.js && node --check lib/session-reader.js && node --check lib/session-worker-reader.js && node --check lib/session-worker.js && node --check lib/log-reader.js && node --check lib/usage-reader.js && node --check lib/agy-quota-reader.js && node --check lib/agy-statusline.js && node --check lib/refresh-schedule.js && glib-compile-schemas --strict --dry-run schemas",
     "smoke:gnome": "bash ./smoke-test-gnome.sh",
     "smoke:reader": "bash ./smoke-test-reader.sh"
   }

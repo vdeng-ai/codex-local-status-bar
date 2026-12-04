@@ -11,6 +11,9 @@ const RUNTIME_FILES = [
   'lib/session-worker.js',
   'lib/log-reader.js',
   'lib/usage-reader.js',
+  'lib/agy-quota-reader.js',
+  'lib/agy-statusline.js',
+  'lib/refresh-schedule.js',
 ];
 
 const FORBIDDEN = [

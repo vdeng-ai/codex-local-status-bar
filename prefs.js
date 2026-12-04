@@ -1,4 +1,5 @@
 import Adw from 'gi://Adw';
+import Gio from 'gi://Gio';
 import Gtk from 'gi://Gtk';
 
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
@@ -8,6 +9,33 @@ const REFRESH_INTERVALS = [15, 30, 60, 120];
 const REFRESH_INTERVAL_LABELS = ['15 seconds', '30 seconds', '60 seconds', '120 seconds'];
 const MIN_FONT_SIZE = 12;
 const MAX_FONT_SIZE = 32;
+
+function addPauseRows(group, settings, provider) {
+  const enabledKey = `${provider}-pause-enabled`;
+  const pauseRow = new Adw.SwitchRow({title: 'Pause automatic refresh'});
+  settings.bind(enabledKey, pauseRow, 'active', Gio.SettingsBindFlags.DEFAULT);
+  group.add(pauseRow);
+
+  for (const [edge, title] of [['start', 'From'], ['end', 'Until']]) {
+    const key = `${provider}-pause-${edge}`;
+    const minutes = settings.get_int(key);
+    const hoursText = String(Math.floor(minutes / 60)).padStart(2, '0');
+    const minutesText = String(minutes % 60).padStart(2, '0');
+    const row = new Adw.EntryRow({title, text: `${hoursText}:${minutesText}`});
+
+    row.connect('notify::text', () => {
+      const time = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(row.text);
+      if (!time) {
+        row.add_css_class('error');
+        return;
+      }
+      row.remove_css_class('error');
+      settings.set_int(key, Number(time[1]) * 60 + Number(time[2]));
+    });
+    settings.bind(enabledKey, row, 'sensitive', Gio.SettingsBindFlags.GET);
+    group.add(row);
+  }
+}
 
 export default class CodexLocalStatusBarPreferences extends ExtensionPreferences {
   fillPreferencesWindow(window) {
@@ -62,15 +90,13 @@ export default class CodexLocalStatusBarPreferences extends ExtensionPreferences
     page.add(appearanceGroup);
 
     const updateGroup = new Adw.PreferencesGroup({
-      title: 'Local refresh',
-      description: 'Controls how often local Codex quota sources are refreshed.',
+      title: 'Codex refresh',
     });
 
     const currentInterval = this._settings.get_enum('refresh-interval');
     const currentIndex = Math.max(0, REFRESH_INTERVALS.indexOf(currentInterval));
     const refreshRow = new Adw.ComboRow({
       title: 'Refresh interval',
-      subtitle: '30 seconds is recommended for normal use.',
       model: Gtk.StringList.new(REFRESH_INTERVAL_LABELS),
       selected: currentIndex,
     });
@@ -81,7 +107,11 @@ export default class CodexLocalStatusBarPreferences extends ExtensionPreferences
     });
 
     updateGroup.add(refreshRow);
-    page.add(updateGroup);
+    const agyGroup = new Adw.PreferencesGroup({title: 'AGY refresh'});
+    for (const [group, provider] of [[updateGroup, 'codex'], [agyGroup, 'agy']]) {
+      addPauseRows(group, this._settings, provider);
+      page.add(group);
+    }
 
     window.add(page);
   }

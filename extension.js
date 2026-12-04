@@ -10,27 +10,36 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {LocalUsageReader} from './lib/usage-reader.js';
 import {isLimitExpired} from './lib/rate-limits.js';
+import {isAutoRefreshPaused} from './lib/refresh-schedule.js';
 
 const DEFAULT_REFRESH_SECONDS = 30;
 const DEFAULT_FONT_SIZE = 14;
+const AGY_REFRESH_INTERVAL_US = 15 * 60 * 1_000_000;
 const REFRESH_INTERVALS = new Set([15, 30, 60, 120]);
 const PANEL_BOXES = ['left', 'right'];
 // Keep actor counts and local-data labels bounded even if a log is malformed.
 const MAX_VISIBLE_POOLS = 8;
 const MAX_VISIBLE_WINDOWS = 2;
 const MAX_LABEL_CHARS = 64;
+const SOURCE_NAMES = {
+  'local-response-log': 'response log',
+  'session-jsonl': 'session JSONL',
+  'agy-statusline': 'AGY status line',
+};
 
 function setLabelText(label, text) {
   if (label.text !== text)
     label.text = text;
 }
 
-function percentText(limit) {
-  return limit ? `${Math.round(limit.remainingPercent)}%` : '--';
+function remainingText(limit) {
+  if (Number.isFinite(limit?.remainingPercent))
+    return `${Math.round(limit.remainingPercent)}%`;
+  return limit?.remainingAmount?.toLocaleString() ?? '--';
 }
 
 function levelClass(limit) {
-  if (!limit)
+  if (!Number.isFinite(limit?.remainingPercent))
     return 'codex-local-unknown';
   if (limit.remainingPercent >= 70)
     return 'codex-local-good';
@@ -99,12 +108,12 @@ function windowText(limit) {
 }
 
 function popupWindowText(limit) {
-  const name = windowText(limit);
   if (!limit)
-    return `${name}: unavailable`;
+    return '--: unavailable';
+  const prefix = limit.sourceKind === 'agy-statusline' ? '' : `${windowText(limit)}: `;
   if (isLimitExpired(limit))
-    return `${name}: reset passed · waiting for a newer local snapshot`;
-  return `${name}: ${percentText(limit)} left · ${formatReset(limit.resetsAtMs)}`;
+    return `${prefix}reset passed · waiting for a newer local snapshot`;
+  return `${prefix}${remainingText(limit)} left · ${formatReset(limit.resetsAtMs)}`;
 }
 
 function panelPoolName(pool) {
@@ -127,6 +136,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
     this._timerId = 0;
     this._refreshInFlight = false;
     this._refreshQueued = false;
+    this._lastAgyReadUs = -Infinity;
     this._settingsSignalIds = [];
     this._lastUsage = null;
     this._lastReadError = null;
@@ -190,7 +200,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
     this._indicator.add_child(box);
 
     const titleItem = new PopupMenu.PopupMenuItem(
-      'Codex usage · local data',
+      'Quota usage',
       {reactive: false}
     );
     titleItem.label.add_style_class_name('codex-local-menu-title');
@@ -205,7 +215,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
       {reactive: false}
     );
     this._sourceItem = new PopupMenu.PopupMenuItem(
-      'Source: local Codex data',
+      'Source: local quota snapshots',
       {reactive: false}
     );
     this._sourceItem.label.add_style_class_name('codex-local-muted');
@@ -359,8 +369,9 @@ export default class CodexLocalStatusBarExtension extends Extension {
         if (windowIndex > 0)
           panel.push({text: '/', styleClass: 'codex-local-separator'});
         const visibleLimit = isLimitExpired(limit) ? null : limit;
+        const prefix = limit.sourceKind === 'agy-statusline' ? '' : `${windowText(limit)} `;
         panel.push({
-          text: `${windowText(limit)} ${percentText(visibleLimit)}`,
+          text: `${prefix}${remainingText(visibleLimit)}`,
           styleClass: `codex-local-window ${levelClass(visibleLimit)}`,
         });
       });
@@ -368,9 +379,10 @@ export default class CodexLocalStatusBarExtension extends Extension {
       menu.push({text: pool.name.slice(0, MAX_LABEL_CHARS), styleClass: 'codex-local-pool-title'});
       for (const limit of windows) {
         menu.push({text: popupWindowText(limit)});
-        const source = limit.sourceKind === 'session-jsonl' ? 'session JSONL' : 'response log';
+        if (limit.sourceKind === 'agy-statusline')
+          continue;
         menu.push({
-          text: `${formatFreshness(limit.observedAtMs, 'Updated')} · ${source}`,
+          text: `${formatFreshness(limit.observedAtMs, 'Updated')} · ${SOURCE_NAMES[limit.sourceKind] ?? 'response log'}`,
           styleClass: 'codex-local-muted',
         });
       }
@@ -419,18 +431,51 @@ export default class CodexLocalStatusBarExtension extends Extension {
     if (!this._reader || !this._indicator || !this._cancellable)
       return;
 
-    if (force)
-      this._reader.clearCache();
-
     if (this._refreshInFlight) {
       this._refreshQueued ||= force;
       return;
     }
 
-    void this._refresh();
+    const now = new Date();
+    const minute = now.getHours() * 60 + now.getMinutes();
+    const nowUs = GLib.get_monotonic_time();
+    const codex = force || !isAutoRefreshPaused(this._settings, 'codex', minute);
+    const agy = force || (!isAutoRefreshPaused(this._settings, 'agy', minute) &&
+      nowUs - this._lastAgyReadUs >= AGY_REFRESH_INTERVAL_US);
+    if (!codex && !agy) {
+      this._renderPools(this._lastUsage);
+      if (this._lastUsage)
+        this._showSourceStatus(this._lastUsage);
+      return;
+    }
+
+    if (force)
+      this._reader.clearCache();
+    if (agy)
+      this._lastAgyReadUs = nowUs;
+    void this._refresh({codex, agy});
   }
 
-  async _refresh() {
+  _showSourceStatus(usage) {
+    setLabelText(this._freshnessItem.label, formatFreshness(usage.observedAtMs));
+    let sourceText;
+    if (usage.sources.includes('agy-statusline')) {
+      sourceText = `Source: ${usage.sources.map(source => SOURCE_NAMES[source]).join(' + ')}`;
+    } else if (usage.sourceKind === 'mixed-local') {
+      sourceText = `Source: Codex response log + session JSONL · ${this._refreshSeconds()}s`;
+    } else if (usage.sourceKind === 'local-response-log') {
+      sourceText = `Source: Codex local response log · session fallback · ${this._refreshSeconds()}s`;
+    } else if (usage.sourceKind === 'session-jsonl') {
+      sourceText = `Source: Codex session JSONL · ${usage.scannedFiles} file(s) · ${this._refreshSeconds()}s`;
+    } else {
+      sourceText = `Source: no local quota snapshot · ${this._refreshSeconds()}s`;
+    }
+    if (usage.readState === 'degraded')
+      sourceText += ' · one local source failed · retries delayed';
+    setLabelText(this._sourceItem.label, sourceText);
+  }
+
+  async _refresh(providers) {
     const reader = this._reader;
     const cancellable = this._cancellable;
     if (!reader || !this._indicator || !cancellable)
@@ -439,7 +484,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
     this._refreshInFlight = true;
 
     try {
-      const usage = await reader.readLatest(cancellable);
+      const usage = await reader.readLatest(cancellable, providers);
 
       if (reader !== this._reader || cancellable !== this._cancellable ||
           cancellable.is_cancelled() || !this._indicator)
@@ -448,6 +493,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
       const diagnostics = [
         usage.logError ? `response log: ${usage.logError.message}` : null,
         usage.sessionError ? `session JSONL: ${usage.sessionError.message}` : null,
+        usage.agyError ? `AGY status line: ${usage.agyError.message}` : null,
       ].filter(Boolean).join('; ');
       if (diagnostics && diagnostics !== this._lastReadError)
         console.warn(`Codex Local Status Bar local source read failed: ${diagnostics}`);
@@ -464,21 +510,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
 
       this._lastUsage = usage;
       this._renderPools(usage);
-      setLabelText(this._freshnessItem.label, formatFreshness(usage.observedAtMs));
-      let sourceText;
-
-      if (usage.sourceKind === 'mixed-local') {
-        sourceText = `Source: Codex response log + session JSONL · ${this._refreshSeconds()}s`;
-      } else if (usage.sourceKind === 'local-response-log') {
-        sourceText = `Source: Codex local response log · session fallback · ${this._refreshSeconds()}s`;
-      } else if (usage.sourceKind === 'session-jsonl') {
-        sourceText = `Source: Codex session JSONL · ${usage.scannedFiles} file(s) · ${this._refreshSeconds()}s`;
-      } else {
-        sourceText = `Source: no local quota snapshot · ${this._refreshSeconds()}s`;
-      }
-      if (usage.readState === 'degraded')
-        sourceText += ' · one local source failed · retries delayed';
-      setLabelText(this._sourceItem.label, sourceText);
+      this._showSourceStatus(usage);
     } catch (error) {
       if (cancellable.is_cancelled() || reader !== this._reader)
         return;
@@ -496,7 +528,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
       this._refreshInFlight = false;
       if (this._refreshQueued && this._indicator) {
         this._refreshQueued = false;
-        this._requestRefresh(false);
+        this._requestRefresh(true);
       }
     }
   }

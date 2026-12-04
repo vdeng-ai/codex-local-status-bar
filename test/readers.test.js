@@ -5,9 +5,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
 
 const run = promisify(execFile);
 const readerUri = new URL('../lib/usage-reader.js', import.meta.url).href;
+const statusLinePath = fileURLToPath(new URL('../lib/agy-statusline.js', import.meta.url));
 
 async function fixture(t) {
   const home = await mkdtemp(join(tmpdir(), 'codex-reader-test-'));
@@ -44,7 +46,10 @@ async function read(home, code = '') {
     }).catch(error => {printerr(error.stack); imports.system.exit(1);})
       .finally(() => loop.quit());
     loop.run();
-  `], {env: {...process.env, CODEX_HOME: home, READER_URI: readerUri}, timeout: 30000});
+  `], {
+    env: {...process.env, CODEX_HOME: home, XDG_CACHE_HOME: join(home, 'cache'), READER_URI: readerUri},
+    timeout: 30000,
+  });
   return JSON.parse(stdout.trim().split('\n').at(-1));
 }
 
@@ -58,6 +63,44 @@ async function database(home, rows) {
   await run('sqlite3', [path, statements.join('\n')]);
   return path;
 }
+
+test('reads a quota-only AGY snapshot alongside Codex and keeps each result when its reads are paused', async t => {
+  const home = await fixture(t);
+  await writeFile(join(home, 'sessions', 'quota.jsonl'), event('2026-10-10T09:00:00Z'));
+  const payload = JSON.stringify({
+    cwd: '/private/workspace', email: 'developer@example.com',
+    quota: {
+      'gemini-weekly': {remaining_fraction: 0.725, reset_time: '2027-01-01T10:00:00Z'},
+      credits: {remaining_amount: 20, reset_in_seconds: 300},
+      disabled: {remaining_fraction: 0.5, disabled: true},
+    },
+  }, null, 2);
+  await run('bash', ['-c', 'printf %s "$1" | gjs -m "$2"', 'bash', payload, statusLinePath], {
+    env: {...process.env, XDG_CACHE_HOME: join(home, 'cache')},
+  });
+  const cacheFile = join(home, 'cache', 'codex-local-status-bar', 'agy-quota.json');
+  const snapshot = await readFile(cacheFile, 'utf8');
+  assert.doesNotMatch(snapshot, /private\/workspace|developer@example.com|disabled/);
+
+  const usage = await read(home, `
+    const first = await reader.readLatest();
+    probe.pools = first.pools;
+    const Gio = imports.gi.Gio;
+    Gio.File.new_for_path(${JSON.stringify(cacheFile)}).delete(null);
+    probe.afterCodexOnly = (await reader.readLatest(null, {agy: false})).pools;
+    Gio.File.new_for_path(${JSON.stringify(join(home, 'sessions', 'quota.jsonl'))}).delete(null);
+    probe.afterAgyOnly = (await reader.readLatest(null, {codex: false})).pools;
+  `);
+  const gemini = usage.probe.pools.find(pool => pool.id === 'agy:gemini-weekly');
+  const credits = usage.probe.pools.find(pool => pool.id === 'agy:credits');
+  assert.equal(gemini.primary.remainingPercent, 72.5);
+  assert.equal(gemini.primary.resetsAtMs, Date.parse('2027-01-01T10:00:00Z'));
+  assert.equal(credits.primary.remainingAmount, 20);
+  assert.equal(credits.primary.resetsAtMs, credits.observedAtMs + 300_000);
+  assert.deepEqual(usage.probe.afterCodexOnly, usage.probe.pools);
+  assert.deepEqual(usage.probe.afterAgyOnly.map(pool => pool.id), ['codex']);
+  assert.equal(usage.agyError, null);
+});
 
 function headers(used = '12') {
   return {

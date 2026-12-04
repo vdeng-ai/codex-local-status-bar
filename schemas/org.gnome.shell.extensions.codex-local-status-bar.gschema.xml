@@ -50,6 +50,36 @@
       <description>How often the extension rescans local Codex session JSONL files.</description>
     </key>
 
+    <key name="codex-pause-enabled" type="b">
+      <default>true</default>
+      <summary>Pause automatic Codex refresh during scheduled hours</summary>
+    </key>
+    <key name="codex-pause-start" type="i">
+      <range min="0" max="1439"/>
+      <default>1320</default>
+      <summary>Codex pause start in minutes since local midnight</summary>
+    </key>
+    <key name="codex-pause-end" type="i">
+      <range min="0" max="1439"/>
+      <default>510</default>
+      <summary>Codex pause end in minutes since local midnight</summary>
+    </key>
+
+    <key name="agy-pause-enabled" type="b">
+      <default>true</default>
+      <summary>Pause automatic AGY refresh during scheduled hours</summary>
+    </key>
+    <key name="agy-pause-start" type="i">
+      <range min="0" max="1439"/>
+      <default>1320</default>
+      <summary>AGY pause start in minutes since local midnight</summary>
+    </key>
+    <key name="agy-pause-end" type="i">
+      <range min="0" max="1439"/>
+      <default>510</default>
+      <summary>AGY pause end in minutes since local midnight</summary>
+    </key>
+
     <key name="font-size" enum="org.gnome.shell.extensions.codex-local-status-bar.FontSize">
       <default>'fourteen'</default>
       <summary>Top-bar font size</summary>

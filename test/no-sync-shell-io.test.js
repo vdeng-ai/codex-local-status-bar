@@ -8,6 +8,7 @@ const SHELL_IO_FILES = [
   'lib/session-worker-reader.js',
   'lib/log-reader.js',
   'lib/usage-reader.js',
+  'lib/agy-quota-reader.js',
 ];
 
 const FORBIDDEN_SYNC_FILE_CALLS = [

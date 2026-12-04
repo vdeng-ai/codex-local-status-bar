@@ -2,7 +2,7 @@
 
 # Codex Local Status Bar
 
-> A lightweight GNOME Shell extension that shows Codex quota pools directly in the top bar — using only data that Codex has already written locally.
+> A lightweight GNOME Shell extension that shows local Codex and optional Antigravity (AGY) quota snapshots in the top bar.
 
 [简体中文](README.zh-CN.md)
 
@@ -37,6 +37,7 @@ It keeps independent allowance pools separate. The normal Codex pool and GPT/Lun
 - Configurable **Left / Right** panel position
 - Configurable **12–32 px** quota font size with a numeric stepper
 - Configurable **15 / 30 / 60 / 120 second** local refresh interval
+- Independent pause schedules for Codex and AGY
 - Manual **Refresh local data** action
 - Native GNOME/Adwaita preferences window
 - No telemetry, analytics, independent daemon, or Node runtime; the GJS child exits when the extension is disabled, and `sqlite3` is optional and used read-only for local response-log data
@@ -63,7 +64,25 @@ That means the extension does not need to reuse your Codex login session, refres
 | Third-party server | ❌ |
 | Telemetry | ❌ |
 
-Because every source is local, values change only after Codex itself persists newer quota information. The local response log is usually fresher than session JSONL, but the Codex App UI can still be slightly ahead when it has in-memory/background state that has not yet been persisted. The popup shows each pool's update age so that lag is visible rather than hidden.
+Codex values change after the client persists newer quota information. The local response log is usually fresher than session JSONL, but the Codex App UI can still be slightly ahead when it has in-memory/background state that has not yet been persisted. The popup shows each pool's update age so that lag is visible rather than hidden.
+
+## Optional AGY quota
+
+After installing the extension, merge the following block into `~/.gemini/antigravity-cli/settings.json` and start `agy` normally. The path works for a per-user GNOME extension installation. If you already use a custom status line, pass the same stdin JSON to both scripts. [Antigravity status line documentation](https://antigravity.google/docs/cli/statusline/)
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "gjs -m \"${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/codex-local-status-bar@vdeng-ai.github.io/lib/agy-statusline.js\"",
+    "stack_with_default": true
+  }
+}
+```
+
+The exporter writes quota data to `${XDG_CACHE_HOME:-$HOME/.cache}/codex-local-status-bar/agy-quota.json`. The extension reads this file at most once every 15 minutes automatically. It keeps displaying the last snapshot after you close `agy` and marks values pending an update after their reset time.
+
+To disable capture, remove the exporter from `statusLine`. To hide the previous snapshot, delete the cache file and use **Refresh local data**.
 
 ## Interface
 
@@ -97,7 +116,8 @@ Settings are applied live:
 
 - **Panel position:** Left / Right
 - **Font size:** 12–32 px, adjusted with a numeric stepper
-- **Refresh interval:** 15 / 30 / 60 / 120 seconds
+- **Codex refresh interval:** 15 / 30 / 60 / 120 seconds
+- **Pause automatic refresh:** separate switches and `From` / `Until` times for Codex and AGY. Both default to **22:00–08:30** in the GNOME local time zone. Enter times in `HH:MM` format. The start is inclusive, the end is exclusive, and matching times define an empty pause. **Refresh local data** works during either pause.
 
 Default values are Right, 14 px, and 30 seconds.
 
@@ -106,7 +126,7 @@ Default values are Right, 14 px, and 30 seconds.
 - GNOME Shell 46–50
 - `gjs` command with GioUnix support (provided by Ubuntu 24.04's GJS/GLib packages)
 - Ubuntu 24.04 is the primary tested environment
-- Codex CLI / Codex app must already be writing local Codex data
+- Codex CLI / Codex app for Codex quota, or Antigravity CLI with the optional status line configured for AGY quota
 - `sqlite3` is recommended for the freshest `logs_*.sqlite` source; session JSONL remains the automatic fallback
 
 This project is actively tested on **Ubuntu 24.04 / GNOME Shell 46**. Shell versions 47–50 are declared compatible; reports and fixes from users on those versions are welcome.
@@ -263,7 +283,7 @@ SECURITY.md              runtime trust boundary and security invariants
 
 See [SECURITY.md](SECURITY.md) for the explicit runtime trust boundary.
 
-The short version: the extension is a read-only viewer for quota metadata Codex has already persisted locally. It reads only selected response-header fields from `logs_*.sqlite` plus session rate-limit snapshots as fallback. Prompt text, model responses, tool calls, cookies, and credentials are not surfaced by the UI.
+The extension reads selected Codex response headers and session quota snapshots, plus the optional AGY quota file. The AGY exporter saves quota fields from the official CLI status line payload. Neither the extension nor the exporter contacts Google or OpenAI.
 
 ## Contributing
 
@@ -273,7 +293,7 @@ Bug reports, GNOME-version compatibility reports, and pull requests are welcome.
 
 The top-bar UX was inspired by [`ondrejbecva/codex-claude-status-bar`](https://github.com/ondrejbecva/codex-claude-status-bar). The original local-only architecture was inspired by [`Almighty-Shogun/codex-gnome-extension`](https://github.com/Almighty-Shogun/codex-gnome-extension).
 
-This project intentionally does **not** copy the API/OAuth provider architecture of the former; it consumes only data that the installed Codex client has already persisted locally.
+The extension consumes quota metadata already available on the device.
 
 ## Disclaimer
 

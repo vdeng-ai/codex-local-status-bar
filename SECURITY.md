@@ -2,7 +2,7 @@
 
 ## Runtime trust boundary
 
-`Codex Local Status Bar` is a local, read-only viewer for quota metadata that the installed Codex client has already persisted.
+`Codex Local Status Bar` is a local, read-only viewer for Codex and optional Antigravity quota snapshots.
 
 Runtime code may read only:
 
@@ -20,9 +20,12 @@ Runtime code may read only:
   ~/.codex/sessions/**/*.jsonl
   ```
 
-  or `$CODEX_HOME/sessions/**/*.jsonl`.
+  or `$CODEX_HOME/sessions/**/*.jsonl`;
+- `${XDG_CACHE_HOME:-$HOME/.cache}/codex-local-status-bar/agy-quota.json`, when present.
 
 The response-log path is queried with the local `sqlite3` executable using `-readonly`. The extension does not open or modify the database itself and does not create a network request.
+
+The optional AGY exporter runs when the official CLI invokes the configured status line command. It saves only quota bucket IDs, amounts or percentages, reset times, and a capture time. The extension and exporter neither launch `agy` nor send network requests.
 
 ## Response-log data minimization
 
@@ -65,9 +68,9 @@ The fact that a Codex response log was originally produced by the official Codex
 
 ## Polling behavior
 
-The extension refresh interval is user-selectable: 15, 30, 60, or 120 seconds (default: 30 seconds).
+The Codex refresh interval is user-selectable: 15, 30, 60, or 120 seconds (default: 30 seconds). AGY automatic reads are at least 15 minutes apart. Each provider has its own daily pause schedule, defaulting to 22:00–08:30 local time. Manual refresh can read either local source during a pause.
 
-On each refresh it:
+On each Codex refresh the extension:
 
 1. asynchronously finds the newest local `logs_*.sqlite` database;
 2. when `sqlite3` exists, executes one fixed read-only query through `Gio.Subprocess`;
