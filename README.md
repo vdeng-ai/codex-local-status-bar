@@ -117,7 +117,7 @@ Remaining quota is color coded:
 
 Click the indicator to see:
 
-- each detected quota pool separately
+- each detected quota pool separately, prefixed with its Codex (OpenAI) or Antigravity (AGY) icon in the popup header (redundant `AGY ` text prefix is omitted in popup titles while preserved in the top bar)
 - every pool's window percentages and reset times
 - age of each pool's newest local snapshot
 - whether the value came from the local response log or session fallback
@@ -314,9 +314,9 @@ The extension consumes quota metadata already available on the device.
 
 ## Disclaimer
 
-This is an independent, unofficial project and is not affiliated with or endorsed by OpenAI. OpenAI, ChatGPT, and Codex are trademarks of OpenAI.
+This is an independent, unofficial project and is not affiliated with or endorsed by OpenAI or Google. OpenAI, ChatGPT, and Codex are trademarks of OpenAI; Google and Antigravity are trademarks of Google LLC.
 
-The project uses its own terminal-brackets-and-quota-bars logo, rather than the OpenAI or ChatGPT logo. Artwork and generation notes: [Project identity](docs/branding/README.md).
+The project uses its own original dual-arc quota logo as its project and GNOME top-bar identity. Official OpenAI and Antigravity icons are used solely inside the popup details menu to identify each corresponding local data source. Artwork and branding notes: [Project identity](docs/branding/README.md).
 
 ## License
 

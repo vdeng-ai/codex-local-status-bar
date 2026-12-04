@@ -14,6 +14,14 @@
   margin: 0 2px 0 0;
 }
 
+.codex-local-menu-icon {
+  width: 16px;
+  height: 16px;
+  background-size: 16px 16px;
+  background-repeat: no-repeat;
+  margin: 0 2px 0 0;
+}
+
 .codex-local-window {
   font-weight: 600;
 }

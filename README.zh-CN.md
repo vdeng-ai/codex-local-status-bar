@@ -13,6 +13,7 @@
 ## 特点
 
 - 顶栏支持多个独立配额池（例如 Codex 与 GPT Reserve）：存在多个池时默认逐组轮播，悬停或打开弹出菜单时自动暂停，也可切换为并排显示
+- 弹出菜单中在 Codex（含 GPT Reserve）与 AGY 配额池标题前显示对应官方图标，并在弹窗内精简重复的 `AGY ` 前缀（顶栏文字保持不变）
 - 显示每个池的剩余百分比、重置时间、数据更新时间
 - 优先读取 `~/.codex/logs_*.sqlite` 中 Codex 已经记录的 response headers
 - `~/.codex/sessions/**/*.jsonl` 作为自动 fallback（也支持 `$CODEX_HOME/sessions`）
@@ -201,9 +202,9 @@ State: ACTIVE
 
 ## 免责声明
 
-本项目为非官方独立项目，与 OpenAI 无隶属或背书关系。OpenAI、ChatGPT 和 Codex 为 OpenAI 的商标。
+本项目为非官方独立项目，与 OpenAI 或 Google 无隶属或背书关系。OpenAI、ChatGPT 和 Codex 为 OpenAI 的商标；Google 和 Antigravity 为 Google LLC 的商标。
 
-项目使用独立设计的“终端括号＋配额柱”标识，不使用 OpenAI 或 ChatGPT Logo。素材与生成记录见[项目视觉标识](docs/branding/README.md)。
+项目使用独立设计的「双环轨道配额」作为项目与 GNOME 顶栏主标识；OpenAI 与 Antigravity 官方图标仅用于鼠标点击展开的弹窗详情中标识对应的本地数据源。素材与视觉说明见[项目视觉标识](docs/branding/README.md)。
 
 ## License
 

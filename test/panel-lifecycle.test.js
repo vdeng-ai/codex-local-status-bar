@@ -66,6 +66,14 @@ async function panel({usageData = null, rotatePools = true, rotationInterval = 5
       this.children.push(child);
       child.parent = this;
     }
+    insert_child_below(child, sibling) {
+      const idx = this.children.indexOf(sibling);
+      if (idx >= 0)
+        this.children.splice(idx, 0, child);
+      else
+        this.children.push(child);
+      child.parent = this;
+    }
     remove(child) {
       const idx = this.children.indexOf(child);
       if (idx >= 0)
@@ -110,14 +118,31 @@ async function panel({usageData = null, rotatePools = true, rotationInterval = 5
     }
   }
 
-  class MenuItem {
-    constructor(text = '') {
+  class Widget extends Actor {
+    constructor(params = {}) {
+      super(params);
       counters.created++;
-      this.label = new Label({text});
+    }
+    set_style(value) {
+      counters.styleWrites++;
+      super.set_style(value);
     }
     destroy() {
       counters.destroyed++;
-      this.parent?.remove(this);
+      super.destroy();
+    }
+  }
+
+  class MenuItem extends Actor {
+    constructor(text = '') {
+      super();
+      counters.created++;
+      this.label = new Label({text});
+      this.add_child(this.label);
+    }
+    destroy() {
+      counters.destroyed++;
+      super.destroy();
     }
   }
 
@@ -250,7 +275,7 @@ async function panel({usageData = null, rotatePools = true, rotationInterval = 5
           super(...args);
       }
     },
-    St: {Label, BoxLayout: Container, Widget: Actor},
+    St: {Label, BoxLayout: Container, Widget},
     Clutter: {ActorAlign: {CENTER: 0}, EVENT_PROPAGATE: false},
     Main,
     PanelMenu: {Button: PanelButtonMock},
@@ -525,9 +550,12 @@ test('multi-pool rotation cycles with Codex prefix, AGY formatting, page indicat
   assert.equal(activeTimers.get(extension._rotationTimerId).seconds, 5);
   assert.deepEqual(visibleTexts(), ['Codex', '5h 75%', '/', '7d 60%', '1/3']);
   assert.equal(extension._panelLabels[4].style_class, 'codex-local-pool-page');
-  assert.ok(extension._menuRows.some(entry => entry.row.label.text === 'Codex'));
-  assert.ok(extension._menuRows.some(entry => entry.row.label.text === 'AGY Gemini Weekly'));
-  assert.ok(extension._menuRows.some(entry => entry.row.label.text === 'AGY Credits'));
+  assert.ok(extension._menuRows.some(
+    entry => entry.row.label.text === 'Codex' && entry.iconName === 'codex.svg' && entry.iconWidget?.visible));
+  assert.ok(extension._menuRows.some(
+    entry => entry.row.label.text === 'Gemini Weekly' && entry.iconName === 'agy.svg' && entry.iconWidget?.visible));
+  assert.ok(extension._menuRows.some(
+    entry => entry.row.label.text === 'Credits' && entry.iconName === 'agy.svg' && entry.iconWidget?.visible));
 
   triggerRotationTick();
   assert.deepEqual(visibleTexts(), ['AGY Gemini Weekly', '73%', '2/3']);
@@ -743,4 +771,120 @@ test('clean timer and signal teardown on _destroyIndicator and disable', async (
   assert.equal(secondMenu.signalCount(), 0);
   assert.equal(settings.signalCount(), 0);
   assert.equal(Main.panel.statusArea[extension.uuid], null);
+});
+
+test('popup pool headers show Codex/AGY official icons, strip redundant AGY prefix, and reuse icon widgets', async () => {
+  const now = Date.now();
+  const snapshot = {
+    observedAtMs: now,
+    sources: ['local-response-log', 'agy-statusline'],
+    sourceKind: 'mixed-local',
+    scannedFiles: 0,
+    readState: 'ok',
+    pools: [
+      {
+        id: 'codex',
+        name: 'Codex',
+        observedAtMs: now,
+        windows: [{kind: 'fiveHour', sourceKind: 'local-response-log', remainingPercent: 88, resetsAtMs: null, observedAtMs: now}],
+      },
+      {
+        id: 'codex_reserve',
+        name: 'GPT Reserve',
+        observedAtMs: now,
+        windows: [{kind: 'weekly', sourceKind: 'local-response-log', remainingPercent: 100, resetsAtMs: null, observedAtMs: now}],
+      },
+      {
+        id: 'agy:gemini-weekly',
+        name: 'AGY Gemini Weekly',
+        observedAtMs: now,
+        windows: [{sourceKind: 'agy-statusline', remainingPercent: 73, resetsAtMs: null, observedAtMs: now}],
+      },
+      {
+        id: 'agy:plain',
+        name: 'AGY',
+        observedAtMs: now,
+        windows: [{sourceKind: 'agy-statusline', remainingAmount: 5, resetsAtMs: null, observedAtMs: now}],
+      },
+      {
+        id: 'custom',
+        name: 'Custom Pool',
+        observedAtMs: now,
+        windows: [{kind: 'fiveHour', remainingPercent: 50, resetsAtMs: null, observedAtMs: now}],
+      },
+    ],
+  };
+
+  const {extension, counters, visibleTexts} = await panel({usageData: snapshot, rotatePools: false});
+  extension.enable();
+  await new Promise(resolve => setImmediate(resolve));
+
+  // Top bar retains full AGY prefix text while popup titles omit redundant "AGY ".
+  assert.ok(visibleTexts().includes('AGY Gemini Weekly'));
+  assert.ok(visibleTexts().includes('AGY'));
+
+  const titleRows = [...extension._menuRows].filter(entry => entry.styleClass === 'codex-local-pool-title');
+  assert.deepEqual(
+    titleRows.map(entry => [entry.row.label.text, entry.iconName, Boolean(entry.iconWidget?.visible)]),
+    [
+      ['Codex', 'codex.svg', true],
+      ['GPT Reserve', 'codex.svg', true],
+      ['Gemini Weekly', 'agy.svg', true],
+      ['AGY', 'agy.svg', true],
+      ['Custom Pool', null, false],
+    ]
+  );
+
+  for (const entry of titleRows.slice(0, 4)) {
+    const labelIdx = entry.row.children.indexOf(entry.row.label);
+    const iconIdx = entry.row.children.indexOf(entry.iconWidget);
+    assert.ok(iconIdx >= 0 && iconIdx === labelIdx - 1, 'icon widget must appear immediately before row label');
+    assert.equal(entry.iconWidget.style_class, 'codex-local-menu-icon');
+    assert.equal(entry.iconWidget.style, `background-image: url("file:///tmp/ext/icons/${entry.iconName}");`);
+  }
+
+  // 200 unchanged refreshes must not allocate or rewrite icon widgets.
+  const baseline = {...counters};
+  const iconWidgets = titleRows.map(entry => entry.iconWidget);
+  for (let i = 0; i < 200; i++)
+    extension._renderPools(snapshot);
+  assert.deepEqual(counters, baseline);
+  assert.deepEqual(titleRows.map(entry => entry.iconWidget), iconWidgets);
+
+  // Transition row 0 from Codex -> custom (hide) -> Codex (reuse) -> AGY (reuse).
+  const firstIconBefore = extension._menuRows[0].iconWidget;
+  extension._renderPools({
+    ...snapshot,
+    pools: [{
+      id: 'custom',
+      name: 'Custom Pool',
+      observedAtMs: now,
+      windows: [{kind: 'fiveHour', remainingPercent: 50, resetsAtMs: null, observedAtMs: now}],
+    }],
+  });
+  assert.equal(extension._menuRows[0].iconWidget, firstIconBefore);
+  assert.equal(extension._menuRows[0].iconWidget.visible, false);
+
+  const createdBeforeReuse = counters.created;
+  extension._renderPools({...snapshot, pools: [snapshot.pools[0]]});
+  assert.equal(counters.created, createdBeforeReuse);
+  assert.equal(extension._menuRows[0].iconWidget, firstIconBefore);
+  assert.equal(extension._menuRows[0].iconWidget.visible, true);
+  assert.equal(extension._menuRows[0].iconName, 'codex.svg');
+  assert.equal(extension._menuRows[0].row.label.text, 'Codex');
+
+  extension._renderPools({...snapshot, pools: [snapshot.pools[2]]});
+  assert.equal(counters.created, createdBeforeReuse);
+  assert.equal(extension._menuRows[0].iconWidget, firstIconBefore);
+  assert.equal(extension._menuRows[0].iconWidget.visible, true);
+  assert.equal(extension._menuRows[0].iconName, 'agy.svg');
+  assert.equal(extension._menuRows[0].row.label.text, 'Gemini Weekly');
+
+  extension._renderPools({...snapshot, pools: [snapshot.pools[0]]});
+  assert.equal(extension._menuRows[0].iconWidget, firstIconBefore);
+  assert.equal(extension._menuRows[0].iconWidget.visible, true);
+  assert.equal(extension._menuRows[0].iconName, 'codex.svg');
+  assert.equal(extension._menuRows[0].row.label.text, 'Codex');
+
+  extension.disable();
 });

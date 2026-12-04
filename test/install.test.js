@@ -52,6 +52,7 @@ test('installer stages modules, disables the old extension and requires a fresh 
   assert.match(stdout, /log out and back in/);
   assert.match(stdout, /left disabled/);
   assert.match(await readFile(join(f.dest, 'lib/session-worker-reader.js'), 'utf8'), /MAX_RESPONSE_BYTES/);
+  assert.deepEqual((await readdir(join(f.dest, 'icons'))).sort(), ['agy.svg', 'codex.svg', 'quota-mark.svg']);
   assert.ok((await readdir(join(f.dest, 'schemas'))).includes('gschemas.compiled'));
   const calls = await readFile(f.log, 'utf8');
   assert.match(calls, new RegExp(`^disable ${uuid}$`, 'm'));

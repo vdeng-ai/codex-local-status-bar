@@ -1,12 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 32 32" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 32 32" fill="none" role="img" aria-labelledby="title desc">
   <title id="title">Codex Local Status Bar project logo</title>
-  <desc id="desc">Two terminal brackets surrounding three ascending quota bars.</desc>
-  <g fill="none" stroke="#102d4f" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M8 6H4v20h4M24 6h4v20h-4"/>
-  </g>
-  <g fill="#009e8e">
-    <rect x="9" y="20" width="3" height="4" rx="1"/>
-    <rect x="14.5" y="16" width="3" height="8" rx="1"/>
-    <rect x="20" y="12" width="3" height="12" rx="1"/>
-  </g>
+  <desc id="desc">Concentric dual quota arcs with a center dot representing multi-window and multi-pool local quotas.</desc>
+  <circle cx="16" cy="16" r="11.5" stroke="#d8e3ef" stroke-width="3.2"/>
+  <path d="M16 4.5A11.5 11.5 0 1 1 4.5 16" stroke="#102d4f" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="16" cy="16" r="6.2" stroke="#d9f2ee" stroke-width="3.2"/>
+  <path d="M16 9.8A6.2 6.2 0 1 1 12.9 21.4" stroke="#00a08b" stroke-width="3.2" stroke-linecap="round"/>
+  <circle cx="16" cy="16" r="1.8" fill="#00a08b"/>
 </svg>

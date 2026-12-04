@@ -63,7 +63,7 @@ source = source.replace('      this._renderPools(usage);', """      this._render
 path.write_text(source)
 PYCODE
 cp "$ROOT/lib/"*.js "$DEST/lib/"
-cp "$ROOT/icons/quota-mark.svg" "$DEST/icons/"
+cp "$ROOT/icons/quota-mark.svg" "$ROOT/icons/codex.svg" "$ROOT/icons/agy.svg" "$DEST/icons/"
 cp "$ROOT/schemas/org.gnome.shell.extensions.codex-local-status-bar.gschema.xml" "$DEST/schemas/"
 glib-compile-schemas "$DEST/schemas"
 

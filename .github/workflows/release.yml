@@ -37,7 +37,7 @@ jobs:
           mkdir -p .release/lib .release/icons .release/schemas dist
           cp metadata.json extension.js prefs.js stylesheet.css .release/
           cp lib/*.js .release/lib/
-          cp icons/quota-mark.svg .release/icons/
+          cp icons/quota-mark.svg icons/codex.svg icons/agy.svg .release/icons/
           cp schemas/org.gnome.shell.extensions.codex-local-status-bar.gschema.xml .release/schemas/
           glib-compile-schemas --strict .release/schemas
           (cd .release && zip -r "../dist/${UUID}.shell-extension.zip" .)

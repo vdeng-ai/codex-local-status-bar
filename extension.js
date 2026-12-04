@@ -23,6 +23,10 @@ const PANEL_BOXES = ['left', 'right'];
 const MAX_VISIBLE_POOLS = 8;
 const MAX_VISIBLE_WINDOWS = 2;
 const MAX_LABEL_CHARS = 64;
+const PROVIDER_ICONS = {
+  codex: 'codex.svg',
+  agy: 'agy.svg',
+};
 const SOURCE_NAMES = {
   'local-response-log': 'response log',
   'session-jsonl': 'session JSONL',
@@ -128,6 +132,28 @@ function panelPoolName(pool, showCodexName = false) {
   if (pool.name === 'GPT Reserve')
     return 'Reserve';
   return pool.name;
+}
+
+function poolProvider(pool) {
+  if (!pool)
+    return null;
+  if (typeof pool.id === 'string' && (pool.id === 'agy' || pool.id.startsWith('agy:')))
+    return 'agy';
+  if (pool.windows?.some(limit => limit?.sourceKind === 'agy-statusline'))
+    return 'agy';
+  if (pool.id === 'codex' || pool.windows?.some(
+    limit => limit?.sourceKind === 'local-response-log' || limit?.sourceKind === 'session-jsonl'))
+    return 'codex';
+  return null;
+}
+
+function popupPoolTitle(pool, provider) {
+  const rawName = String(pool?.name ?? '').trim();
+  if (provider === 'agy') {
+    const stripped = rawName.replace(/^AGY\s+/i, '').trim();
+    return (stripped || 'AGY').slice(0, MAX_LABEL_CHARS);
+  }
+  return rawName.slice(0, MAX_LABEL_CHARS);
 }
 
 function poolLabelCount(pool, showCodexName) {
@@ -427,7 +453,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
 
   _syncMenuRows(items) {
     for (let i = 0; i < items.length; i++) {
-      const {text, styleClass = '', separator = false} = items[i];
+      const {text, styleClass = '', icon = null, separator = false} = items[i];
       let entry = this._menuRows[i];
       if (entry && entry.separator !== separator) {
         entry.row.destroy();
@@ -437,7 +463,7 @@ export default class CodexLocalStatusBarExtension extends Extension {
         const row = separator
           ? new PopupMenu.PopupSeparatorMenuItem()
           : new PopupMenu.PopupMenuItem(text, {reactive: false});
-        entry = {row, separator};
+        entry = {row, separator, styleClass: '', iconWidget: null, iconName: null};
         this._menuRows[i] = entry;
         this._poolSection.addMenuItem(row, i);
       }
@@ -449,6 +475,23 @@ export default class CodexLocalStatusBarExtension extends Extension {
           if (styleClass)
             entry.row.label.add_style_class_name(styleClass);
           entry.styleClass = styleClass;
+        }
+        if (icon) {
+          if (!entry.iconWidget) {
+            entry.iconWidget = new St.Widget({
+              style_class: 'codex-local-menu-icon',
+              y_align: Clutter.ActorAlign.CENTER,
+            });
+            entry.row.insert_child_below(entry.iconWidget, entry.row.label);
+          }
+          if (entry.iconName !== icon) {
+            entry.iconWidget.set_style(iconStyleForFile(this.path, icon));
+            entry.iconName = icon;
+          }
+          if (!entry.iconWidget.visible)
+            entry.iconWidget.show();
+        } else if (entry.iconWidget?.visible) {
+          entry.iconWidget.hide();
         }
       }
     }
@@ -521,7 +564,12 @@ export default class CodexLocalStatusBarExtension extends Extension {
 
     pools.forEach((pool, poolIndex) => {
       const windows = (pool.windows ?? []).slice(0, MAX_VISIBLE_WINDOWS);
-      menu.push({text: pool.name.slice(0, MAX_LABEL_CHARS), styleClass: 'codex-local-pool-title'});
+      const provider = poolProvider(pool);
+      menu.push({
+        text: popupPoolTitle(pool, provider),
+        styleClass: 'codex-local-pool-title',
+        icon: provider ? PROVIDER_ICONS[provider] : null,
+      });
       for (const limit of windows) {
         menu.push({text: popupWindowText(limit)});
         if (limit.sourceKind === 'agy-statusline')
